@@ -22,7 +22,7 @@ nivel_educativo        = "5° de primaria, zona rural"
 clima                  = "cálido"
 num_estudiantes        = 35
 presupuesto            = "bajo"
-necesidades_especiales = "estudiante en silla de ruedas"   # propuesto, falta agregarlo al contrato
+necesidades_especiales = "estudiante en silla de ruedas"
 ```
 
 ---
@@ -33,12 +33,12 @@ necesidades_especiales = "estudiante en silla de ruedas"   # propuesto, falta ag
 Usuario (parámetros del aula)
         │
         ▼
-Agente único (LangChain 1.0)
+Agente único (LangChain 1.0, create_agent + Gemini 3.1 Flash Lite)
         │
-        ├─ generar_imagen_flux  ×5   → LLM 1 (Groq) arma el prompt + FLUX.1-schnell genera la imagen
-        ├─ analizar_imagen      ×5   → LLM 2 (Gemini, visión) puntúa cada aula
+        ├─ generar_imagen_flux  ×5   → LLM 1 (Groq gpt-oss-20b) arma el prompt + FLUX.1-schnell local genera la imagen
+        ├─ analizar_imagen      ×5   → LLM 2 (Gemini 3.5 Flash, visión) puntúa cada aula
         ├─ calcular_indice_bienestar → índice 0-100 por aula (sin LLM)
-        ├─ resolver_problema         → LLM 3 (Groq) diagnóstico y recomendaciones
+        ├─ resolver_problema         → LLM 3 (Groq gpt-oss-20b, rol de asesor) diagnóstico y recomendaciones
         └─ generar_reporte           → reporte del caso + traza en JSON
 ```
 
@@ -46,15 +46,42 @@ Las tools se pasan **IDs** (`aula_01`, …) y los datos completos quedan en un r
 
 ---
 
-## 3. Contrato de las tools
+## 3. Librerías (solo las del material del curso)
 
-El archivo `contrato_tools.py` define la firma y el JSON de salida de cada tool. Cada tool trae una versión de prueba (`MOCK`) para que todos puedan avanzar en paralelo.
+Todo se basa en los notebooks de la carpeta `diapositivas/`:
 
-**Regla del grupo: nadie cambia las firmas ni la estructura del JSON sin avisar a todos.**
+| Uso | Librería / clase | Notebook de referencia |
+|---|---|---|
+| Keys en Colab | `from google.colab import userdata` | 10-03, 10-07, 12-01… |
+| Gemini en LangChain | `langchain-google-genai` → `ChatGoogleGenerativeAI` | 12-01 a 12-06 |
+| Groq | SDK directo `from groq import Groq` | 10-03 |
+| Tools | `from langchain_core.tools import tool` | 12-05, 12-06 |
+| Agente | `from langchain.agents import create_agent` + `agent.stream(...)` | 12-05, 12-06 |
+| Parseo de salidas | `PydanticOutputParser` + `pydantic.BaseModel` | 12-04 |
+| Memoria | `ChatMessageHistory` (`langchain_community`) | 12-03 |
+| FLUX.1 | Código del notebook local de clase `11-05_FLUX_Generacion_Imagenes_Local.ipynb` | Diapositiva *IA_Generativa-Imágenes* |
+
+Instalación base:
+
+```
+!pip install -q "langchain>=1,<2" langchain-core langchain-community langchain-google-genai groq
+```
+
+**Lo único que no está en el material:** el envío de imágenes a Gemini para analizarlas. El enunciado lo exige, así que se hace con el mismo `ChatGoogleGenerativeAI`, enviando la imagen en base64 dentro de un `HumanMessage`.
+
+> ⚠️ Falta subir al repo el notebook `11-05` de FLUX para adaptar la tool del Bloque 1 con ese mismo código.
+
+---
+
+## 4. Contrato de las tools
+
+El archivo [`contrato_tools.py`](contrato_tools.py) define la firma, la salida y los esquemas Pydantic de cada tool. Cada tool trae una versión de prueba (`MOCK`) para que todos puedan avanzar en paralelo.
+
+**Regla del grupo: nadie cambia las firmas ni la estructura de salida sin avisar a todos.**
 
 | Tool | Tipo | Entrada | Salida principal | Responsable |
 |---|---|---|---|---|
-| `generar_imagen_flux` | Fija | `variacion`, `nivel_educativo`, `clima`, `num_estudiantes`, `presupuesto` | `id_imagen`, `prompt`, `ruta`, `modelo`, `semilla` | Bloque 1 |
+| `generar_imagen_flux` | Fija | `variacion`, `nivel_educativo`, `clima`, `num_estudiantes`, `presupuesto`, `necesidades_especiales` | `id_imagen`, `prompt`, `ruta`, `modelo`, `semilla` | Bloque 1 |
 | `analizar_imagen` | Fija | `id_imagen` | `puntajes` (1-5 por criterio), `observaciones`, `fortalezas`, `problemas` | Bloque 2 |
 | `resolver_problema` | Fija | `ids_imagenes` | `diagnostico_general`, `aula_recomendada`, `ranking`, `recomendaciones` | Bloque 2 |
 | `calcular_indice_bienestar` | Extra 1 | `ids_imagenes` | `resultados` (índice 0-100 y nivel), `mejor_aula` | Bloque 3 |
@@ -62,6 +89,7 @@ El archivo `contrato_tools.py` define la firma y el JSON de salida de cada tool.
 
 Convenciones:
 - Toda tool retorna un string JSON; si falla, retorna `{"error": "..."}`.
+- Las salidas de los LLMs se validan con `PydanticOutputParser` usando los esquemas `AnalisisImagen` y `Diagnostico` del contrato.
 - Toda tool registra su ejecución con `registrar_traza()`.
 
 ### Criterios y pesos del índice
@@ -86,48 +114,53 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 
 ---
 
-## 4. Modelos y entorno
+## 5. Modelos y entorno
 
-| Rol | Modelo propuesto |
-|---|---|
-| Generación de imágenes | `black-forest-labs/FLUX.1-schnell` vía API de Hugging Face |
-| LLM 1 – prompts | Groq `llama-3.3-70b-versatile` |
-| LLM 2 – visión | Gemini `gemini-2.5-flash` |
-| LLM 3 – diagnóstico | Groq `openai/gpt-oss-120b` |
+| Rol | Modelo | Proveedor |
+|---|---|---|
+| Orquestador del agente | `gemini-3.1-flash-lite` | Gemini |
+| Generación de imágenes | `black-forest-labs/FLUX.1-schnell` (local) | Hugging Face |
+| LLM 1 – prompts para FLUX | `openai/gpt-oss-20b` | Groq |
+| LLM 2 – análisis de imágenes | `gemini-3.5-flash` | Gemini |
+| LLM 3 – diagnóstico | `openai/gpt-oss-20b` (con rol y prompt propios) | Groq |
 
-- **Entorno:** Google Colab (GPU T4).
-- **¿Por qué FLUX por API?** FLUX.1 necesita unos 24 GB de memoria de video y la T4 tiene 15 GB. La API sigue usando un modelo FLUX.1 de Hugging Face (cumple el enunciado) y no depende de la GPU.
+- **Entorno:** Google Colab con GPU T4.
+- **FLUX en la T4:** se usa el código del notebook de clase `11-05`. FLUX.1 es pesado para 15 GB de memoria de video, así que hay que usar las mismas optimizaciones de ese notebook (por ejemplo, *offload* a CPU) y pocos pasos de inferencia.
 
-### API keys
+### API keys (una por proveedor para todo el grupo)
 
-| Bloque | Keys |
-|---|---|
-| 1 – Generación | `HF_TOKEN`, `GROQ_API_KEY` |
-| 2 – Análisis y diagnóstico | `GOOGLE_API_KEY`, `GROQ_API_KEY` |
-| 3 – Agente | Las tres |
-| 4 – Documentación | Ninguna |
+| Key | Quién la crea | La usan |
+|---|---|---|
+| `GROQ_API_KEY` | Un integrante del Bloque 1 o 2 | Bloques 1, 2 y 3 |
+| `GOOGLE_API_KEY` | Un integrante del Bloque 2 | Bloques 2 y 3 |
+| `HF_TOKEN` | Un integrante del Bloque 1 | Bloques 1 y 3 |
 
-- Durante el desarrollo cada integrante usa **sus propias keys**, para no agotar los límites gratuitos.
-- En la corrida final las keys van en los **Secrets de Colab**. **Nunca** se escriben en el código.
+- Se comparten **solo por mensaje privado**. Nunca en el repo, el informe ni el video.
+- Cada integrante las guarda en los **Secrets de Colab** con esos nombres exactos y las lee con `userdata.get("...")`.
+- **Cuidado con los límites gratuitos:** hacer pruebas cortas (1 o 2 imágenes) y, si aparece un error 429, esperar un minuto. Dejar cupo para la corrida final y el video.
 
 ---
 
-## 5. Plan de trabajo (4 bloques)
+## 6. Plan de trabajo (4 bloques)
 
 ### Bloque 1 – Generación de imágenes
-- Plantilla de prompt que el LLM llena con los parámetros del usuario (estilo fijo, restricciones y los 5 enfoques).
-- Implementar `generar_imagen_flux()`: LLM 1 → prompt → FLUX.1 → imagen guardada en `imagenes/`.
+- Plantilla de prompt que el LLM de Groq llena con los parámetros del usuario (estilo fijo, restricciones y los 5 enfoques).
+- Implementar `generar_imagen_flux()`: Groq → prompt → FLUX.1 local (código del notebook `11-05`) → imagen en `imagenes/`, con semilla fija.
 - **Entrega:** tool funcionando, con prompts e imágenes guardados.
 
 ### Bloque 2 – Análisis y diagnóstico
-- `analizar_imagen()`: LLM con visión que devuelve JSON con puntajes por criterio.
-- `resolver_problema()`: LLM 3 que usa análisis, índices y contexto para el diagnóstico.
-- **Entrega:** las 2 tools con prompts que siempre devuelvan JSON parseable.
+- `analizar_imagen()`: Gemini 3.5 Flash con la imagen en el mensaje, rúbrica de 1 a 5 por criterio y parseo con `PydanticOutputParser(AnalisisImagen)`.
+- `resolver_problema()`: Groq con rol de asesor y parseo con `PydanticOutputParser(Diagnostico)`.
+- `temperature` baja (0 a 0.3).
+- **Entrega:** las 2 tools con salidas validadas.
 
 ### Bloque 3 – Agente e integración
-- Agente único con `create_agent` de LangChain 1.0 y system prompt que define el orden del flujo.
+- Agente único con `create_agent(model=ChatGoogleGenerativeAI(...), tools=TOOLS, system_prompt=...)`, como en el notebook 12-06.
+- System prompt con el **orden obligatorio del flujo** y la instrucción de pedir los parámetros al usuario.
+- **Memoria:** guardar la conversación en un `ChatMessageHistory` (notebook 12-03) y pasarle ese historial al agente en cada turno.
+- **Trazabilidad:** `REGISTRO["traza"]` más los mensajes del agente obtenidos con `agent.stream(...)`, guardados en `logs/traza.json`.
 - Tools extra `calcular_indice_bienestar()` (ya implementada) y `generar_reporte()`.
-- Memoria, interacción con el usuario y trazabilidad (`logs/traza.json`).
+- Todas las tools deben invocarse por *tool calling* dentro del agente, nunca con llamadas directas.
 - **Entrega:** notebook completo que ejecuta el caso de estudio de punta a punta.
 
 ### Bloque 4 – Documentación y video
@@ -144,18 +177,18 @@ Gracias a los `MOCK`, **los 4 bloques trabajan en paralelo**. Solo hay dos punto
 
 | Fecha | Actividad |
 |---|---|
-| 8 dic | Contrato acordado; bloques 1 y 2 avanzados; bloque 4 empieza el informe |
-| 9 dic | Integración, corrida del caso de estudio, grabación del video, cierre del informe |
-| 10 dic (antes de 9:50) | Revisión y entrega |
+| 8 dic | Contrato acordado; bloques 1 y 2 avanzados; bloque 3 con el agente usando los MOCK; bloque 4 empieza el informe |
+| 9 dic (antes del mediodía) | Integración y corrida del caso de estudio |
+| 9 dic (tarde y noche) | Grabación del video, cierre del informe, armado y subida del ZIP |
+| 10 dic (antes de 9:50) | Plazo límite de entrega |
 
 ---
 
-## 6. Decisiones pendientes
+## 7. Decisiones pendientes
 
-- [ ] Confirmar los modelos de la sección 4.
-- [ ] Confirmar con el profesor que usar dos modelos de Groq cuenta como "tercer LLM".
+- [ ] Confirmar con el profesor que usar `gpt-oss-20b` de Groq para el LLM 1 y el LLM 3 (con roles distintos) cuenta como "tercer LLM". Si no, usar Gemini para el diagnóstico.
+- [ ] Subir al repo el notebook `11-05` de FLUX.
 - [ ] Confirmar criterios y pesos del índice.
-- [ ] Agregar `necesidades_especiales` al contrato.
 - [ ] Asignar un integrante a cada bloque (el bloque 3, a quien tenga más experiencia con LangChain).
 
 | Bloque | Integrante |
@@ -167,7 +200,7 @@ Gracias a los `MOCK`, **los 4 bloques trabajan en paralelo**. Solo hay dos punto
 
 ---
 
-## 7. Entregables
+## 8. Entregables
 
 ZIP en Google Classroom: **`practica3-grupo-1–equipo-6.zip`** (con el guion largo, igual que en el enunciado).
 
@@ -180,11 +213,11 @@ ZIP en Google Classroom: **`practica3-grupo-1–equipo-6.zip`** (con el guion la
 
 ---
 
-## 8. Estructura del repositorio
+## 9. Estructura del repositorio
 
 ```
 ├── README.md
-├── contrato_tools.py      # contrato de las tools (versión MOCK) – pendiente de subir
+├── contrato_tools.py      # contrato de las tools (versión MOCK + esquemas Pydantic)
 ├── enunciado/             # enunciado de la práctica
-└── diapositivas/          # material de clase
+└── diapositivas/          # material de clase (PDFs, notebooks 10-xx y 12-xx, Chinook.db)
 ```
