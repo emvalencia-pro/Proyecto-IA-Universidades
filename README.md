@@ -76,7 +76,7 @@ Instalación base:
 
 ## 4. Contrato de las tools
 
-El archivo [`contrato_tools.py`](contrato_tools.py) define la firma, la salida y los esquemas Pydantic de cada tool. Cada tool trae una versión de prueba (`MOCK`) para que todos puedan avanzar en paralelo.
+El archivo [`tools_aulas.py`](tools_aulas.py) define la firma, la salida y los esquemas Pydantic de cada tool. Cada tool trae una versión de prueba (`MOCK`) para que todos puedan avanzar en paralelo.
 
 **Regla del grupo: nadie cambia las firmas ni la estructura de salida sin avisar a todos.**
 
@@ -148,14 +148,14 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - Plantilla de prompt que el LLM de Groq llena con los parámetros del usuario (estilo fijo, restricciones y los 5 enfoques).
 - Implementar `generar_imagen_flux()`: Groq → prompt → FLUX.1-schnell por la Inference API → imagen en `imagenes/`, con semilla fija.
 - **Entrega:** tool funcionando, con prompts e imágenes guardados.
-- **Estado:** implementada en `contrato_tools.py`. El Bloque 3 debe llamar `cargar_pipeline_flux()` una vez antes de crear el agente. Prueba en `practica-3.ipynb`.
+- **Estado:** implementada en `tools_aulas.py`. El Bloque 3 debe llamar `cargar_pipeline_flux()` una vez antes de crear el agente. Prueba en `practica-3.ipynb`.
 
 ### Bloque 2 – Análisis y diagnóstico
 - `analizar_imagen()`: Gemini 3.5 Flash con la imagen en el mensaje, rúbrica de 1 a 5 por criterio y parseo con `PydanticOutputParser(AnalisisImagen)`.
 - `resolver_problema()`: Gemini 3.6 Flash con rol de asesor y parseo con `PydanticOutputParser(Diagnostico)`.
 - `temperature` baja (0 a 0.3).
 - **Entrega:** las 2 tools con salidas validadas.
-- **Estado:** implementadas en `contrato_tools.py` (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa la misma `GOOGLE_API_KEY` del análisis. El Bloque 3 debe guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]` antes de analizar. Prueba en `practica-3.ipynb` (secciones 9 a 13).
+- **Estado:** implementadas en `tools_aulas.py` (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa la misma `GOOGLE_API_KEY` del análisis. El Bloque 3 debe guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]` antes de analizar. Prueba en `practica-3.ipynb` (secciones 9 a 13).
 
 ### Bloque 3 – Agente e integración
 - Agente único con `create_agent(model=ChatGoogleGenerativeAI(...), tools=TOOLS, system_prompt=...)`, como en el notebook 12-06.
@@ -219,7 +219,7 @@ ZIP en Google Classroom: **`practica3-grupo-1–equipo-6.zip`** (con el guion la
 
 ```
 ├── README.md
-├── contrato_tools.py      # contrato de las tools (versión MOCK + esquemas Pydantic)
+├── tools_aulas.py         # las 5 tools del agente, esquemas Pydantic y registro
 ├── practica-3.ipynb  # pruebas en Colab de los bloques 1 y 2
 ├── enunciado/             # enunciado de la práctica
 └── diapositivas/          # material de clase (PDFs, notebooks 10-xx y 12-xx, Chinook.db)

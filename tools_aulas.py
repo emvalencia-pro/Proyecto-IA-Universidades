@@ -1,38 +1,23 @@
 """
-CONTRATO DE TOOLS - Práctica 3 (Introducción a la IA, UNAL Medellín)
-Grupo 1 · Equipo 6
+Tools del sistema agéntico - Práctica 3 (Introducción a la IA, UNAL Medellín)
 Dominio: Ambientes de aprendizaje - diseño de aulas para el bienestar estudiantil
 
-Este archivo define la "interfaz" que todos respetan:
-- Nombre, parámetros y salida (JSON) de cada tool.
-- Modelos Pydantic con la estructura de cada salida (se usan con
-  PydanticOutputParser, como en el notebook 12-04 del curso).
-- Un registro compartido (REGISTRO) donde las tools guardan y leen resultados.
-- Cada tool trae una versión MOCK (datos de prueba con el formato correcto) para
-  que el Bloque 3 pueda armar el agente sin esperar a los demás. Cada
-  responsable reemplaza el bloque MOCK por su implementación real SIN cambiar
-  la firma ni la estructura de salida.
+Contenido:
+- Configuración: modelos, criterios de evaluación y enfoques de diseño.
+- Esquemas Pydantic de las salidas de los LLMs (para PydanticOutputParser).
+- REGISTRO: memoria compartida donde las tools guardan sus resultados y la traza.
+- Las 5 tools que usa el agente mediante tool calling.
 
-Librerías: solo las del material del curso (carpeta diapositivas/):
-- langchain>=1 (create_agent, 12-05/12-06), langchain_core.tools.tool,
-  langchain_core.output_parsers.PydanticOutputParser (12-04)
-- langchain-google-genai: ChatGoogleGenerativeAI (12-01 a 12-06)
-- groq: SDK directo `from groq import Groq` (10-03)
-- FLUX.1 local con el notebook de clase 11-05 (diapositiva IA_Generativa-Imágenes)
-
-Reglas generales
-1. Toda tool retorna un string JSON (json.dumps(..., ensure_ascii=False)).
-2. Si algo falla, retornar {"error": "<descripción>"} en vez de lanzar excepción.
-3. Las tools se pasan IDs (ej. "aula_01"), no imágenes ni textos largos.
-   Los datos completos viven en REGISTRO.
-4. Toda tool llama a registrar_traza() al terminar (trazabilidad).
-5. Keys únicas del grupo en los Secrets de Colab, leídas con
-   userdata.get("GROQ_API_KEY"), userdata.get("GOOGLE_API_KEY") y
-   userdata.get("HF_TOKEN"). Nunca escribirlas en el código.
-
-Flujo esperado del agente:
+Flujo general del agente:
   generar_imagen_flux x5 -> analizar_imagen x5 -> calcular_indice_bienestar
   -> resolver_problema -> generar_reporte
+
+Convenciones:
+- Toda tool retorna un string JSON; si algo falla, retorna {"error": "..."}.
+- Las tools se pasan IDs (ej. "aula_01"); los datos completos están en REGISTRO.
+- Toda tool registra su ejecución con registrar_traza().
+- Las claves de API se leen de los Secrets de Colab (GROQ_API_KEY,
+  GOOGLE_API_KEY y HF_TOKEN).
 """
 
 import json
@@ -43,15 +28,14 @@ from pydantic import BaseModel, Field
 from langchain_core.tools import tool
 
 # ---------------------------------------------------------------------------
-# CONFIGURACIÓN COMPARTIDA (decidir en grupo y no cambiar después)
+# CONFIGURACIÓN
 # ---------------------------------------------------------------------------
-MODELO_FLUX = "black-forest-labs/FLUX.1-schnell"   # local, como en el notebook 11-05
+MODELO_FLUX = "black-forest-labs/FLUX.1-schnell"   # modelo de difusión
 
-# Modelos tomados de los notebooks del curso
-LLM_AGENTE = "gemini-3.1-flash-lite"       # orquesta el agente (como en 12-06)
-LLM_PROMPTS = "openai/gpt-oss-20b"         # Groq: construye prompts para FLUX (10-03)
-LLM_VISION = "gemini-3.5-flash"            # Gemini: analiza las imágenes (10-07/10-08)
-LLM_DIAGNOSTICO = "gemini-3.6-flash"       # Gemini: diagnóstico (el más capaz de 10-08)
+LLM_AGENTE = "gemini-3.1-flash-lite"       # orquesta el agente
+LLM_PROMPTS = "openai/gpt-oss-20b"         # Groq: construye los prompts para FLUX
+LLM_VISION = "gemini-3.5-flash"            # Gemini: analiza las imágenes
+LLM_DIAGNOSTICO = "gemini-3.6-flash"       # Gemini: emite el diagnóstico
 
 CARPETA_IMAGENES = "imagenes"
 CARPETA_REPORTES = "reportes"
@@ -66,7 +50,7 @@ CRITERIOS = {
     "ambiente_color": 0.15,
 }
 
-# Enfoques de las 5 variaciones (estrategia de prompt engineering controlada)
+# Enfoque de diseño de cada una de las 5 variaciones
 ENFOQUES = {
     1: "aula tradicional en filas",
     2: "énfasis en iluminación y ventilación natural",
@@ -77,7 +61,7 @@ ENFOQUES = {
 
 
 # ---------------------------------------------------------------------------
-# ESQUEMAS DE SALIDA (Pydantic) - usar con PydanticOutputParser (notebook 12-04)
+# ESQUEMAS DE SALIDA (Pydantic) - validan las respuestas de los LLMs
 # ---------------------------------------------------------------------------
 class Puntajes(BaseModel):
     iluminacion: int = Field(ge=1, le=5, description="Luz natural y artificial")
@@ -88,7 +72,7 @@ class Puntajes(BaseModel):
 
 
 class AnalisisImagen(BaseModel):
-    """Salida del LLM de visión (Bloque 2, analizar_imagen)."""
+    """Salida del LLM de visión (analizar_imagen)."""
     puntajes: Puntajes
     observaciones: dict = Field(description="Un texto corto por cada criterio")
     fortalezas: List[str]
@@ -104,7 +88,7 @@ class Recomendacion(BaseModel):
 
 
 class Diagnostico(BaseModel):
-    """Salida del LLM de diagnóstico (Bloque 2, resolver_problema)."""
+    """Salida del LLM de diagnóstico (resolver_problema)."""
     diagnostico_general: str
     aula_recomendada: str
     ranking: List[str]
@@ -113,7 +97,7 @@ class Diagnostico(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# REGISTRO COMPARTIDO + TRAZABILIDAD (responsable: Bloque 3)
+# REGISTRO (memoria compartida) Y TRAZABILIDAD
 # ---------------------------------------------------------------------------
 REGISTRO = {
     "contexto_usuario": {},   # parámetros recogidos del usuario
@@ -136,12 +120,13 @@ def registrar_traza(tool_name: str, entrada: dict, salida: dict) -> None:
 
 
 def _ok(tool_name: str, entrada: dict, salida: dict) -> str:
+    """Registra la ejecución exitosa de una tool y retorna su salida en JSON."""
     registrar_traza(tool_name, entrada, salida)
     return json.dumps(salida, ensure_ascii=False)
 
 
 # ---------------------------------------------------------------------------
-# TOOL 1 - generar_imagen_flux  (responsable: Bloque 1)
+# TOOL 1 - generar_imagen_flux
 # ---------------------------------------------------------------------------
 # Parámetros de generación de FLUX.1-schnell (pocos pasos, resolución moderada)
 FLUX_PASOS = 4            # schnell está destilado para generar en ~4 pasos
@@ -150,20 +135,16 @@ FLUX_ALTO = 512
 SEMILLA_BASE = 42         # aula_01 -> 42, aula_02 -> 43, ... (reproducible)
 MAX_PALABRAS_PROMPT = 70
 
-# Cómo se ejecuta FLUX.1-schnell:
-# - "api":   Inference API de Hugging Face (InferenceClient). No usa la RAM ni
-#            la GPU de Colab. Es el modo por defecto, porque en Colab gratis
-#            la carga local agota los ~12 GB de RAM y reinicia la sesión.
-# - "local": diffusers en la GPU T4 (requiere más RAM de la que da Colab gratis).
+# Ejecución de FLUX.1-schnell:
+# - "api":   Inference API de Hugging Face (InferenceClient).
+# - "local": diffusers en GPU, cuantizado a 4 bits (requiere más de 12 GB de RAM).
 MODO_FLUX = "api"
 
-# Objetos pesados: se crean UNA sola vez con cargar_pipeline_flux() y
-# obtener_cliente_groq(), fuera de la tool (si FLUX se cargara en cada
-# llamada, la T4 se quedaría sin memoria).
+# Clientes que se crean una sola vez, fuera de la tool.
 PIPE_FLUX = None
 CLIENTE_GROQ = None
 
-# Plantilla que recibe el LLM 1 (Groq). Estrategia de prompt engineering:
+# Plantilla del prompt que recibe el LLM 1 (Groq). Estrategia de prompt engineering:
 # - rol fijo (experto en prompts para modelos de difusión),
 # - contexto del caso (parámetros del usuario),
 # - un ENFOQUE distinto por variación para que las 5 aulas sean diferentes,
@@ -212,20 +193,13 @@ DETALLE_ENFOQUES = {
 
 
 def cargar_pipeline_flux():
-    """Prepara FLUX.1-schnell UNA sola vez y lo deja en PIPE_FLUX.
+    """Prepara FLUX.1-schnell una sola vez y lo deja en PIPE_FLUX.
+    Se ejecuta antes de crear el agente.
 
-    Con MODO_FLUX = "api" crea el cliente de la Inference API de Hugging Face
-    (usa el HF_TOKEN de los Secrets). Con MODO_FLUX = "local" carga el
-    pipeline en la GPU como se describe abajo.
-
-    Ejecutar en una celda ANTES de crear el agente. Optimizaciones para la
-    T4 de Colab (15 GB de VRAM, ~12 GB de RAM):
-    - transformer y text_encoder_2 (T5-XXL) cuantizados a 4 bits (NF4) con
-      bitsandbytes, porque en bfloat16 completos no caben;
-    - enable_model_cpu_offload(): cada componente sube a la GPU solo
-      mientras se usa.
-    NOTA: si el notebook de clase 11-05 usa otra forma de carga, reemplazar
-    el cuerpo de esta función por ese código (la tool no cambia).
+    - MODO_FLUX = "api": crea el cliente de la Inference API de Hugging Face
+      con el HF_TOKEN.
+    - MODO_FLUX = "local": carga el pipeline en la GPU, con el transformer y
+      el codificador T5-XXL cuantizados a 4 bits (NF4) y offload a CPU.
     """
     global PIPE_FLUX
     if PIPE_FLUX is not None:
@@ -278,8 +252,8 @@ def construir_prompt_flux(variacion: int, nivel_educativo: str, clima: str,
                           num_estudiantes: int, presupuesto: str,
                           necesidades_especiales: str) -> str:
     """LLM 1: llena la plantilla con los parámetros del usuario y el enfoque
-    de la variación, y le pide a Groq (gpt-oss-20b) el prompt para FLUX.
-    Si Groq responde 429 (límite de uso), espera un minuto y reintenta."""
+    de la variación, y le pide a Groq el prompt para FLUX.
+    Si la API responde 429 (límite de uso), espera un minuto y reintenta."""
     import time
     mensaje = PLANTILLA_PROMPT_FLUX.format(
         nivel_educativo=nivel_educativo, clima=clima,
@@ -316,7 +290,7 @@ def construir_prompt_flux(variacion: int, nivel_educativo: str, clima: str,
 
 
 def generar_con_flux(prompt: str, semilla: int, ruta: str) -> None:
-    """Genera la imagen con el pipeline ya cargado y la guarda en `ruta`.
+    """Genera la imagen con FLUX.1-schnell y la guarda en `ruta`.
     Usa una semilla fija para que el resultado sea reproducible."""
     import os
     if PIPE_FLUX is None:
@@ -356,9 +330,8 @@ def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
     de Groq (LLM_PROMPTS) a partir de los parámetros del usuario y del enfoque
     de la variación (1 a 5). Llamar una vez por cada variación.
 
-    Implementación (Bloque 1):
-    - Prompt: SDK `groq` (notebook 10-03) con LLM_PROMPTS y PLANTILLA_PROMPT_FLUX.
-    - Imagen: FLUX.1-schnell local (cargado antes con cargar_pipeline_flux()).
+    - Prompt: Groq (LLM_PROMPTS) con PLANTILLA_PROMPT_FLUX.
+    - Imagen: FLUX.1-schnell, preparado antes con cargar_pipeline_flux().
 
     Salida JSON:
     {
@@ -377,7 +350,7 @@ def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
     id_imagen = f"aula_{variacion:02d}"
     ruta = f"{CARPETA_IMAGENES}/{id_imagen}.png"
     semilla = SEMILLA_BASE + variacion - 1
-    if PIPE_FLUX is None:  # se revisa antes de gastar cupo de Groq
+    if PIPE_FLUX is None:  # se revisa antes de llamar a Groq
         error = {"error": "FLUX no está cargado: ejecutar cargar_pipeline_flux() antes del agente"}
         registrar_traza("generar_imagen_flux", entrada, error)
         return json.dumps(error, ensure_ascii=False)
@@ -396,7 +369,7 @@ def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
     try:
         generar_con_flux(prompt, semilla, ruta)
     except Exception as e:
-        try:  # si fue falta de memoria, liberar la GPU para el siguiente intento
+        try:  # en modo local, liberar la memoria de la GPU
             import torch
             torch.cuda.empty_cache()
         except Exception:
@@ -419,19 +392,17 @@ def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
 
 
 # ---------------------------------------------------------------------------
-# BLOQUE 2 - utilidades compartidas por analizar_imagen y resolver_problema
+# ANÁLISIS Y DIAGNÓSTICO - utilidades de analizar_imagen y resolver_problema
 # ---------------------------------------------------------------------------
 MODELO_GEMINI_VISION = None   # se crea una sola vez con obtener_gemini_vision()
 
-# Gemini 3 se recomienda con la temperatura por defecto (1.0); la consistencia
-# la garantizan la rúbrica, el parser de Pydantic y el reintento.
+# Temperatura recomendada para Gemini 3; la consistencia la dan la rúbrica,
+# el parser de Pydantic y el reintento.
 TEMPERATURA_VISION = 1.0
-# El diagnóstico también es Gemini 3: misma temperatura recomendada.
 TEMPERATURA_DIAGNOSTICO = 1.0
 MODELO_GEMINI_DIAGNOSTICO = None   # se crea una sola vez con obtener_gemini_diagnostico()
 
-# Rúbrica de 1 a 5 por criterio: le dice al LLM de visión qué significa cada
-# puntaje, para que las 5 aulas se evalúen con la misma vara.
+# Rúbrica de 1 a 5 por criterio, para que todas las aulas se evalúen igual.
 RUBRICA = {
     "iluminacion": {
         1: "aula oscura, sin ventanas visibles ni luz artificial suficiente",
@@ -529,7 +500,7 @@ def _texto_respuesta(respuesta) -> str:
 
 
 def _contexto_caso() -> str:
-    """Texto con los parámetros del usuario guardados en REGISTRO (Bloque 3)."""
+    """Texto con los parámetros del usuario guardados en REGISTRO."""
     ctx = REGISTRO.get("contexto_usuario") or {}
     if not ctx:
         return "- (sin parámetros registrados del usuario)"
@@ -537,9 +508,8 @@ def _contexto_caso() -> str:
 
 
 def obtener_gemini_vision():
-    """Crea (una vez) el modelo de visión de Gemini con ChatGoogleGenerativeAI
-    (como en los notebooks 12-01 a 12-06). La key se lee de los Secrets de
-    Colab con userdata.get("GOOGLE_API_KEY") o de la variable de entorno."""
+    """Crea (una vez) el modelo de visión de Gemini con ChatGoogleGenerativeAI.
+    La clave se lee de los Secrets de Colab o de la variable de entorno."""
     global MODELO_GEMINI_VISION
     if MODELO_GEMINI_VISION is None:
         import os
@@ -556,8 +526,8 @@ def obtener_gemini_vision():
 
 
 def _con_reintento_429(funcion):
-    """Ejecuta `funcion`; si la API responde 429 (límite de uso de las keys
-    compartidas), espera un minuto y reintenta una sola vez."""
+    """Ejecuta `funcion`; si la API responde 429 (límite de uso), espera
+    un minuto y reintenta una sola vez."""
     import time
     try:
         return funcion()
@@ -570,7 +540,7 @@ def _con_reintento_429(funcion):
 
 def analizar_con_gemini(id_imagen: str) -> AnalisisImagen:
     """LLM 2: envía la imagen (base64) y el prompt de análisis a Gemini y
-    valida la respuesta con PydanticOutputParser (notebook 12-04).
+    valida la respuesta con PydanticOutputParser.
     Si la respuesta no cumple el formato, reintenta una vez indicándole el error."""
     import base64
     from langchain_core.messages import HumanMessage, SystemMessage
@@ -687,14 +657,13 @@ def diagnosticar_con_gemini(ids_imagenes: List[str]) -> Diagnostico:
 
 
 # ---------------------------------------------------------------------------
-# TOOL 2 - analizar_imagen  (responsable: Bloque 2)
+# TOOL 2 - analizar_imagen
 # ---------------------------------------------------------------------------
 @tool
 def analizar_imagen(id_imagen: str) -> str:
     """Analiza una imagen ya generada con Gemini (LLM_VISION).
     Puntúa cada criterio de CRITERIOS de 1 (muy malo) a 5 (excelente).
 
-    Implementación (Bloque 2):
     - ChatGoogleGenerativeAI(model=LLM_VISION), enviando la imagen en base64
       dentro de un HumanMessage (contenido tipo "image_url"), con RUBRICA.
     - Parseo con PydanticOutputParser(pydantic_object=AnalisisImagen).
@@ -725,7 +694,7 @@ def analizar_imagen(id_imagen: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# TOOL 3 - calcular_indice_bienestar  (responsable: Bloque 3, tool extra 1)
+# TOOL 3 - calcular_indice_bienestar (tool adicional 1)
 # ---------------------------------------------------------------------------
 @tool
 def calcular_indice_bienestar(ids_imagenes: List[str]) -> str:
@@ -757,14 +726,13 @@ def calcular_indice_bienestar(ids_imagenes: List[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# TOOL 4 - resolver_problema  (responsable: Bloque 2)
+# TOOL 4 - resolver_problema
 # ---------------------------------------------------------------------------
 @tool
 def resolver_problema(ids_imagenes: List[str]) -> str:
     """Emite el diagnóstico final con Gemini (LLM_DIAGNOSTICO) usando los
     análisis, los índices y el contexto del usuario guardados en REGISTRO.
 
-    Implementación (Bloque 2):
     - ChatGoogleGenerativeAI(model=LLM_DIAGNOSTICO) con un rol propio
       (SYSTEM_DIAGNOSTICO: "asesor en diseño de ambientes de aprendizaje").
     - Pedir el formato con parser.get_format_instructions() y validar con
@@ -800,7 +768,7 @@ def resolver_problema(ids_imagenes: List[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# TOOL 5 - generar_reporte  (responsable: Bloque 3, tool extra 2)
+# TOOL 5 - generar_reporte (tool adicional 2)
 # ---------------------------------------------------------------------------
 @tool
 def generar_reporte(titulo_caso: str) -> str:
@@ -815,15 +783,15 @@ def generar_reporte(titulo_caso: str) -> str:
     }
     """
     entrada = {"titulo_caso": titulo_caso}
-    # --- MOCK: reemplazar por escritura real de archivos ---
+    # TODO: escribir el reporte y la traza en disco (por ahora solo retorna las rutas)
     salida = {
         "ruta_reporte": f"{CARPETA_REPORTES}/reporte_caso.md",
         "ruta_traza": RUTA_TRAZA,
         "num_imagenes": len(REGISTRO["imagenes"]),
     }
-    # --- fin MOCK ---
     return _ok("generar_reporte", entrada, salida)
 
 
+# Lista de tools que se le entrega al agente
 TOOLS = [generar_imagen_flux, analizar_imagen, calcular_indice_bienestar,
          resolver_problema, generar_reporte]
