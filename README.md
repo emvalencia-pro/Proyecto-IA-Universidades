@@ -80,6 +80,8 @@ El archivo [`tools_aulas.py`](tools_aulas.py) define la firma, la salida y los e
 
 **Regla del grupo: nadie cambia las firmas ni la estructura de salida sin avisar a todos.**
 
+> El notebook `practica-3.ipynb` no clona el repo: trae una copia de `tools_aulas.py` en la celda `%%writefile` de la sección 3. Si se modifica `tools_aulas.py`, hay que actualizar también esa celda (y viceversa).
+
 | Tool | Tipo | Entrada | Salida principal | Responsable |
 |---|---|---|---|---|
 | `generar_imagen_flux` | Fija | `variacion`, `nivel_educativo`, `clima`, `num_estudiantes`, `presupuesto`, `necesidades_especiales` | `id_imagen`, `prompt`, `ruta`, `modelo`, `semilla` | Bloque 1 |
@@ -220,7 +222,7 @@ ZIP en Google Classroom: **`practica3-grupo-1–equipo-6.zip`** (con el guion la
 ```
 ├── README.md
 ├── tools_aulas.py         # las 5 tools del agente, esquemas Pydantic y registro
-├── practica-3.ipynb  # pruebas en Colab de los bloques 1 y 2
+├── practica-3.ipynb       # notebook de Colab; incluye el código de tools_aulas.py (celda %%writefile)
 ├── enunciado/             # enunciado de la práctica
 └── diapositivas/          # material de clase (PDFs, notebooks 10-xx y 12-xx, Chinook.db)
 ```
