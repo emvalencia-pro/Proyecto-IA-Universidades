@@ -35,7 +35,7 @@ Usuario (parámetros del aula)
         ▼
 Agente único (LangChain 1.0, create_agent + Gemini 3.1 Flash Lite)
         │
-        ├─ generar_imagen_flux  ×5   → LLM 1 (Groq gpt-oss-20b) arma el prompt + FLUX.1-schnell (Inference API de Hugging Face) genera la imagen
+        ├─ generar_imagen_flux  ×5   → LLM 1 (Groq gpt-oss-20b) arma el prompt + FLUX.1-schnell (Space oficial en Hugging Face) genera la imagen
         ├─ analizar_imagen      ×5   → LLM 2 (Gemini 3.5 Flash, visión) puntúa cada aula
         ├─ calcular_indice_bienestar → índice 0-100 por aula (sin LLM)
         ├─ resolver_problema         → LLM 3 (Gemini 3.6 Flash, rol de asesor) diagnóstico y recomendaciones
@@ -59,7 +59,7 @@ Todo se basa en los notebooks de la carpeta `diapositivas/`:
 | Agente | `from langchain.agents import create_agent` + `agent.stream(...)` | 12-05, 12-06 |
 | Parseo de salidas | `PydanticOutputParser` + `pydantic.BaseModel` | 12-04 |
 | Memoria | `ChatMessageHistory` (`langchain_community`) | 12-03 |
-| FLUX.1 | `huggingface_hub.InferenceClient` (Inference API de Hugging Face) | Diapositiva *IA_Generativa-Imágenes* |
+| FLUX.1 | `gradio_client` (Space oficial `black-forest-labs/FLUX.1-schnell`) | Diapositiva *IA_Generativa-Imágenes* |
 
 Instalación base:
 
@@ -69,7 +69,7 @@ Instalación base:
 
 **Lo único que no está en el material:** el envío de imágenes a Gemini para analizarlas. El enunciado lo exige, así que se hace con el mismo `ChatGoogleGenerativeAI`, enviando la imagen en base64 dentro de un `HumanMessage`.
 
-**Bloque 1 – librería fuera del material:** `huggingface_hub` (`InferenceClient`), para ejecutar FLUX.1-schnell en Hugging Face. Se intentó cargar FLUX localmente con `diffusers` + `bitsandbytes`, pero en Colab gratis la carga agota los ~12 GB de RAM y la sesión se reinicia. Ese código quedó disponible con `MODO_FLUX = "local"`.
+**Bloque 1 – librería fuera del material:** `gradio_client`, para usar FLUX.1-schnell en el Space oficial de Black Forest Labs en Hugging Face (gratis, con la cuota diaria de GPU de la cuenta del `HF_TOKEN`). La carga local con `diffusers` agotó la RAM de Colab y la Inference API respondió 402 (sin créditos); esos modos siguen disponibles con `MODO_FLUX = "local"` o `"api"`.
 
 
 ---
@@ -122,13 +122,13 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 | Rol | Modelo | Proveedor |
 |---|---|---|
 | Orquestador del agente | `gemini-3.1-flash-lite` | Gemini |
-| Generación de imágenes | `black-forest-labs/FLUX.1-schnell` (Inference API) | Hugging Face |
+| Generación de imágenes | `black-forest-labs/FLUX.1-schnell` (Space oficial) | Hugging Face |
 | LLM 1 – prompts para FLUX | `openai/gpt-oss-20b` | Groq |
 | LLM 2 – análisis de imágenes | `gemini-3.5-flash` | Gemini |
 | LLM 3 – diagnóstico | `gemini-3.6-flash` (con rol y prompt propios) | Gemini |
 
 - **Entorno:** Google Colab (no hace falta GPU: FLUX y los LLMs corren por API).
-- **FLUX por API:** la carga local en la T4 agotó la RAM de Colab, así que FLUX.1-schnell se ejecuta con la Inference API de Hugging Face (`HF_TOKEN`). Las cuentas gratis tienen créditos mensuales limitados: generar solo las imágenes necesarias.
+- **FLUX en el Space oficial:** se usa el Space `black-forest-labs/FLUX.1-schnell` con `gradio_client`. Las cuentas gratis tienen una cuota diaria de GPU: generar solo las imágenes necesarias. Si se agota, se puede usar el `HF_TOKEN` de otro integrante.
 
 ### API keys (una por proveedor para todo el grupo)
 
@@ -148,7 +148,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 
 ### Bloque 1 – Generación de imágenes
 - Plantilla de prompt que el LLM de Groq llena con los parámetros del usuario (estilo fijo, restricciones y los 5 enfoques).
-- Implementar `generar_imagen_flux()`: Groq → prompt → FLUX.1-schnell por la Inference API → imagen en `imagenes/`, con semilla fija.
+- Implementar `generar_imagen_flux()`: Groq → prompt → FLUX.1-schnell en el Space oficial → imagen en `imagenes/`, con semilla fija.
 - **Entrega:** tool funcionando, con prompts e imágenes guardados.
 - **Estado:** implementada en `tools_aulas.py`. El Bloque 3 debe llamar `cargar_pipeline_flux()` una vez antes de crear el agente. Prueba en `practica-3.ipynb`.
 
