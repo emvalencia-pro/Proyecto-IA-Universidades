@@ -136,9 +136,12 @@ SEMILLA_BASE = 42         # aula_01 -> 42, aula_02 -> 43, ... (reproducible)
 MAX_PALABRAS_PROMPT = 70
 
 # Ejecución de FLUX.1-schnell:
-# - "api":   Inference API de Hugging Face (InferenceClient).
+# - "space": Space oficial de Black Forest Labs en Hugging Face (gradio_client).
+#            Gratis, con la cuota diaria de GPU de la cuenta del HF_TOKEN.
+# - "api":   Inference API de Hugging Face (InferenceClient). Requiere créditos.
 # - "local": diffusers en GPU, cuantizado a 4 bits (requiere más de 12 GB de RAM).
-MODO_FLUX = "api"
+MODO_FLUX = "space"
+ESPACIO_FLUX = "black-forest-labs/FLUX.1-schnell"
 
 # Clientes que se crean una sola vez, fuera de la tool.
 PIPE_FLUX = None
@@ -196,6 +199,8 @@ def cargar_pipeline_flux():
     """Prepara FLUX.1-schnell una sola vez y lo deja en PIPE_FLUX.
     Se ejecuta antes de crear el agente.
 
+    - MODO_FLUX = "space": se conecta al Space oficial de FLUX.1-schnell en
+      Hugging Face con gradio_client y el HF_TOKEN.
     - MODO_FLUX = "api": crea el cliente de la Inference API de Hugging Face
       con el HF_TOKEN.
     - MODO_FLUX = "local": carga el pipeline en la GPU, con el transformer y
@@ -204,12 +209,20 @@ def cargar_pipeline_flux():
     global PIPE_FLUX
     if PIPE_FLUX is not None:
         return PIPE_FLUX
-    if MODO_FLUX == "api":
+    if MODO_FLUX in ("space", "api"):
         import os
-        from huggingface_hub import InferenceClient
         if not os.environ.get("HF_TOKEN"):
             from google.colab import userdata
             os.environ["HF_TOKEN"] = userdata.get("HF_TOKEN")
+    if MODO_FLUX == "space":
+        import inspect
+        from gradio_client import Client
+        # el parámetro del token cambió de nombre entre versiones de gradio_client
+        nombre = "token" if "token" in inspect.signature(Client.__init__).parameters else "hf_token"
+        PIPE_FLUX = Client(ESPACIO_FLUX, **{nombre: os.environ["HF_TOKEN"]})
+        return PIPE_FLUX
+    if MODO_FLUX == "api":
+        from huggingface_hub import InferenceClient
         PIPE_FLUX = InferenceClient(provider="auto", api_key=os.environ["HF_TOKEN"])
         return PIPE_FLUX
     import torch
@@ -296,6 +309,16 @@ def generar_con_flux(prompt: str, semilla: int, ruta: str) -> None:
     if PIPE_FLUX is None:
         raise RuntimeError("FLUX no está cargado: ejecutar cargar_pipeline_flux() antes")
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    if MODO_FLUX == "space":
+        from PIL import Image
+        # Entradas del Space: prompt, seed, randomize_seed, width, height, pasos
+        resultado, _ = PIPE_FLUX.predict(
+            prompt, semilla, False, FLUX_ANCHO, FLUX_ALTO, FLUX_PASOS,
+            api_name="/infer",
+        )
+        archivo = resultado if isinstance(resultado, str) else resultado["path"]
+        Image.open(archivo).convert("RGB").save(ruta)
+        return
     if MODO_FLUX == "api":
         imagen = PIPE_FLUX.text_to_image(
             prompt,
