@@ -51,7 +51,7 @@ MODELO_FLUX = "black-forest-labs/FLUX.1-schnell"   # local, como en el notebook 
 LLM_AGENTE = "gemini-3.1-flash-lite"       # orquesta el agente (como en 12-06)
 LLM_PROMPTS = "openai/gpt-oss-20b"         # Groq: construye prompts para FLUX (10-03)
 LLM_VISION = "gemini-3.5-flash"            # Gemini: analiza las imágenes (10-07/10-08)
-LLM_DIAGNOSTICO = "openai/gpt-oss-20b"     # Groq: diagnóstico, con su propio rol y prompt
+LLM_DIAGNOSTICO = "gemini-3.6-flash"       # Gemini: diagnóstico (el más capaz de 10-08)
 
 CARPETA_IMAGENES = "imagenes"
 CARPETA_REPORTES = "reportes"
@@ -395,8 +395,9 @@ MODELO_GEMINI_VISION = None   # se crea una sola vez con obtener_gemini_vision()
 # Gemini 3 se recomienda con la temperatura por defecto (1.0); la consistencia
 # la garantizan la rúbrica, el parser de Pydantic y el reintento.
 TEMPERATURA_VISION = 1.0
-# Groq (gpt-oss-20b): temperatura baja para que el diagnóstico sea estable.
-TEMPERATURA_DIAGNOSTICO = 0.2
+# El diagnóstico también es Gemini 3: misma temperatura recomendada.
+TEMPERATURA_DIAGNOSTICO = 1.0
+MODELO_GEMINI_DIAGNOSTICO = None   # se crea una sola vez con obtener_gemini_diagnostico()
 
 # Rúbrica de 1 a 5 por criterio: le dice al LLM de visión qué significa cada
 # puntaje, para que las 5 aulas se evalúen con la misma vara.
@@ -585,10 +586,27 @@ def analizar_con_gemini(id_imagen: str) -> AnalisisImagen:
     raise ValueError(f"Gemini no devolvió un JSON válido: {ultimo_error}")
 
 
-def diagnosticar_con_groq(ids_imagenes: List[str]) -> Diagnostico:
-    """LLM 3: arma el resumen de las evaluaciones y pide el diagnóstico a Groq
-    (SDK directo, notebook 10-03) con un rol propio de asesor. Valida con
+def obtener_gemini_diagnostico():
+    """Crea (una vez) el modelo de diagnóstico (LLM 3) con ChatGoogleGenerativeAI.
+    Usa la misma GOOGLE_API_KEY que el modelo de visión."""
+    global MODELO_GEMINI_DIAGNOSTICO
+    if MODELO_GEMINI_DIAGNOSTICO is None:
+        import os
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        obtener_gemini_vision()   # asegura que la key esté cargada
+        MODELO_GEMINI_DIAGNOSTICO = ChatGoogleGenerativeAI(
+            model=LLM_DIAGNOSTICO,
+            temperature=TEMPERATURA_DIAGNOSTICO,
+            google_api_key=os.environ["GOOGLE_API_KEY"],
+        )
+    return MODELO_GEMINI_DIAGNOSTICO
+
+
+def diagnosticar_con_gemini(ids_imagenes: List[str]) -> Diagnostico:
+    """LLM 3: arma el resumen de las evaluaciones y pide el diagnóstico a
+    Gemini (LLM_DIAGNOSTICO) con un rol propio de asesor. Valida con
     PydanticOutputParser y revisa que los ids devueltos existan."""
+    from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_core.output_parsers import PydanticOutputParser
 
     parser = PydanticOutputParser(pydantic_object=Diagnostico)
@@ -614,19 +632,12 @@ def diagnosticar_con_groq(ids_imagenes: List[str]) -> Diagnostico:
         claves=", ".join(CRITERIOS),
         formato=parser.get_format_instructions(),
     )
-    mensajes = [{"role": "system", "content": SYSTEM_DIAGNOSTICO},
-                {"role": "user", "content": texto}]
-    cliente = obtener_cliente_groq()   # mismo cliente que el Bloque 1
+    mensajes = [SystemMessage(content=SYSTEM_DIAGNOSTICO), HumanMessage(content=texto)]
+    modelo = obtener_gemini_diagnostico()
     ultimo_error = None
     for _ in range(2):
-        respuesta = _con_reintento_429(lambda: cliente.chat.completions.create(
-            model=LLM_DIAGNOSTICO,
-            messages=mensajes,
-            temperature=TEMPERATURA_DIAGNOSTICO,
-            max_completion_tokens=4096,   # incluye tokens de razonamiento
-            reasoning_effort="medium",
-        ))
-        texto_resp = respuesta.choices[0].message.content or ""
+        respuesta = _con_reintento_429(lambda: modelo.invoke(mensajes))
+        texto_resp = _texto_respuesta(respuesta)
         try:
             diagnostico = parser.parse(texto_resp)
             if diagnostico.aula_recomendada not in ids_imagenes:
@@ -637,11 +648,11 @@ def diagnosticar_con_groq(ids_imagenes: List[str]) -> Diagnostico:
         except Exception as e:
             ultimo_error = e
             mensajes = mensajes + [
-                {"role": "assistant", "content": texto_resp},
-                {"role": "user", "content": f"Tu respuesta no cumplió el formato ({e}). "
-                                            "Responde de nuevo SOLO con el JSON válido."},
+                respuesta,
+                HumanMessage(content=f"Tu respuesta no cumplió el formato ({e}). "
+                                     "Responde de nuevo SOLO con el JSON válido."),
             ]
-    raise ValueError(f"Groq no devolvió un diagnóstico válido: {ultimo_error}")
+    raise ValueError(f"Gemini no devolvió un diagnóstico válido: {ultimo_error}")
 
 
 # ---------------------------------------------------------------------------
@@ -719,11 +730,11 @@ def calcular_indice_bienestar(ids_imagenes: List[str]) -> str:
 # ---------------------------------------------------------------------------
 @tool
 def resolver_problema(ids_imagenes: List[str]) -> str:
-    """Emite el diagnóstico final con Groq (LLM_DIAGNOSTICO) usando los
+    """Emite el diagnóstico final con Gemini (LLM_DIAGNOSTICO) usando los
     análisis, los índices y el contexto del usuario guardados en REGISTRO.
 
     Implementación (Bloque 2):
-    - SDK `groq` (notebook 10-03) con LLM_DIAGNOSTICO y un rol propio
+    - ChatGoogleGenerativeAI(model=LLM_DIAGNOSTICO) con un rol propio
       (SYSTEM_DIAGNOSTICO: "asesor en diseño de ambientes de aprendizaje").
     - Pedir el formato con parser.get_format_instructions() y validar con
       PydanticOutputParser(pydantic_object=Diagnostico).
@@ -747,9 +758,9 @@ def resolver_problema(ids_imagenes: List[str]) -> str:
     if faltan:
         return json.dumps({"error": f"Faltan análisis de: {faltan}"})
     try:
-        diagnostico = diagnosticar_con_groq(list(ids_imagenes))
+        diagnostico = diagnosticar_con_gemini(list(ids_imagenes))
     except Exception as e:
-        error = {"error": f"Fallo de Groq en el diagnóstico: {e}"}
+        error = {"error": f"Fallo de Gemini en el diagnóstico: {e}"}
         registrar_traza("resolver_problema", entrada, error)
         return json.dumps(error, ensure_ascii=False)
     salida = {"modelo": LLM_DIAGNOSTICO, **diagnostico.model_dump()}

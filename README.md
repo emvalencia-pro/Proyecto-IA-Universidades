@@ -38,7 +38,7 @@ Agente único (LangChain 1.0, create_agent + Gemini 3.1 Flash Lite)
         ├─ generar_imagen_flux  ×5   → LLM 1 (Groq gpt-oss-20b) arma el prompt + FLUX.1-schnell local genera la imagen
         ├─ analizar_imagen      ×5   → LLM 2 (Gemini 3.5 Flash, visión) puntúa cada aula
         ├─ calcular_indice_bienestar → índice 0-100 por aula (sin LLM)
-        ├─ resolver_problema         → LLM 3 (Groq gpt-oss-20b, rol de asesor) diagnóstico y recomendaciones
+        ├─ resolver_problema         → LLM 3 (Gemini 3.6 Flash, rol de asesor) diagnóstico y recomendaciones
         └─ generar_reporte           → reporte del caso + traza en JSON
 ```
 
@@ -124,7 +124,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 | Generación de imágenes | `black-forest-labs/FLUX.1-schnell` (local) | Hugging Face |
 | LLM 1 – prompts para FLUX | `openai/gpt-oss-20b` | Groq |
 | LLM 2 – análisis de imágenes | `gemini-3.5-flash` | Gemini |
-| LLM 3 – diagnóstico | `openai/gpt-oss-20b` (con rol y prompt propios) | Groq |
+| LLM 3 – diagnóstico | `gemini-3.6-flash` (con rol y prompt propios) | Gemini |
 
 - **Entorno:** Google Colab con GPU T4.
 - **FLUX en la T4:** se usa el código del notebook de clase `11-05`. FLUX.1 es pesado para 15 GB de memoria de video, así que hay que usar las mismas optimizaciones de ese notebook (por ejemplo, *offload* a CPU) y pocos pasos de inferencia.
@@ -133,7 +133,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 
 | Key | Quién la crea | La usan |
 |---|---|---|
-| `GROQ_API_KEY` | Un integrante del Bloque 1 o 2 | Bloques 1, 2 y 3 |
+| `GROQ_API_KEY` | Un integrante del Bloque 1 | Bloques 1 y 3 |
 | `GOOGLE_API_KEY` | Un integrante del Bloque 2 | Bloques 2 y 3 |
 | `HF_TOKEN` | Un integrante del Bloque 1 | Bloques 1 y 3 |
 
@@ -153,10 +153,10 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 
 ### Bloque 2 – Análisis y diagnóstico
 - `analizar_imagen()`: Gemini 3.5 Flash con la imagen en el mensaje, rúbrica de 1 a 5 por criterio y parseo con `PydanticOutputParser(AnalisisImagen)`.
-- `resolver_problema()`: Groq con rol de asesor y parseo con `PydanticOutputParser(Diagnostico)`.
+- `resolver_problema()`: Gemini 3.6 Flash con rol de asesor y parseo con `PydanticOutputParser(Diagnostico)`.
 - `temperature` baja (0 a 0.3).
 - **Entrega:** las 2 tools con salidas validadas.
-- **Estado:** implementadas en `contrato_tools.py` (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa el mismo cliente de Groq del Bloque 1. El Bloque 3 debe guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]` antes de analizar. Prueba en `practica-3.ipynb` (secciones 10 a 14).
+- **Estado:** implementadas en `contrato_tools.py` (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa la misma `GOOGLE_API_KEY` del análisis. El Bloque 3 debe guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]` antes de analizar. Prueba en `practica-3.ipynb` (secciones 10 a 14).
 
 ### Bloque 3 – Agente e integración
 - Agente único con `create_agent(model=ChatGoogleGenerativeAI(...), tools=TOOLS, system_prompt=...)`, como en el notebook 12-06.
@@ -190,7 +190,7 @@ Gracias a los `MOCK`, **los 4 bloques trabajan en paralelo**. Solo hay dos punto
 
 ## 7. Decisiones pendientes
 
-- [ ] Confirmar con el profesor que usar `gpt-oss-20b` de Groq para el LLM 1 y el LLM 3 (con roles distintos) cuenta como "tercer LLM". Si no, usar Gemini para el diagnóstico.
+- [x] Tercer LLM: el diagnóstico usa Gemini 3.6 Flash, distinto de Groq (LLM 1) y de Gemini 3.5 Flash (LLM 2).
 - [ ] Subir al repo el notebook `11-05` de FLUX.
 - [ ] Confirmar criterios y pesos del índice.
 - [ ] Asignar un integrante a cada bloque (el bloque 3, a quien tenga más experiencia con LangChain).
