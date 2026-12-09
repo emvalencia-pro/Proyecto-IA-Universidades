@@ -64,7 +64,7 @@ Todo se basa en los notebooks de la carpeta `diapositivas/`:
 Instalación base:
 
 ```
-!pip install -q "langchain>=1,<2" langchain-core langchain-community langchain-google-genai groq
+!pip install -q "langchain>=1,<2" langchain-core langchain-community langchain-google-genai groq gradio_client
 ```
 
 **Lo único que no está en el material:** el envío de imágenes a Gemini para analizarlas. El enunciado lo exige, así que se hace con el mismo `ChatGoogleGenerativeAI`, enviando la imagen en base64 dentro de un `HumanMessage`.
@@ -74,9 +74,9 @@ Instalación base:
 
 ---
 
-## 4. Contrato de las tools
+## 4. Tools del sistema
 
-El archivo [`tools_aulas.py`](tools_aulas.py) define la firma, la salida y los esquemas Pydantic de cada tool. Cada tool trae una versión de prueba (`MOCK`) para que todos puedan avanzar en paralelo.
+El archivo [`tools_aulas.py`](tools_aulas.py) define la firma, la salida y los esquemas Pydantic de cada tool. Las tools de los bloques 1 y 2 ya están implementadas y probadas en Colab; `generar_reporte` todavía no escribe los archivos (Bloque 3).
 
 **Regla del grupo: nadie cambia las firmas ni la estructura de salida sin avisar a todos.**
 
@@ -92,7 +92,7 @@ El archivo [`tools_aulas.py`](tools_aulas.py) define la firma, la salida y los e
 
 Convenciones:
 - Toda tool retorna un string JSON; si falla, retorna `{"error": "..."}`.
-- Las salidas de los LLMs se validan con `PydanticOutputParser` usando los esquemas `AnalisisImagen` y `Diagnostico` del contrato.
+- Las salidas de los LLMs se validan con `PydanticOutputParser` usando los esquemas `AnalisisImagen` y `Diagnostico`.
 - Toda tool registra su ejecución con `registrar_traza()`.
 
 ### Criterios y pesos del índice
@@ -150,14 +150,14 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - Plantilla de prompt que el LLM de Groq llena con los parámetros del usuario (estilo fijo, restricciones y los 5 enfoques).
 - Implementar `generar_imagen_flux()`: Groq → prompt → FLUX.1-schnell en el Space oficial → imagen en `imagenes/`, con semilla fija.
 - **Entrega:** tool funcionando, con prompts e imágenes guardados.
-- **Estado:** implementada en `tools_aulas.py`. El Bloque 3 debe llamar `cargar_pipeline_flux()` una vez antes de crear el agente. Prueba en `practica-3.ipynb`.
+- **Estado:** ✅ implementada en `tools_aulas.py` y **probada en Colab** (secciones 4 a 8 del notebook). El Bloque 3 debe llamar `cargar_pipeline_flux()` una vez antes de crear el agente.
 
 ### Bloque 2 – Análisis y diagnóstico
 - `analizar_imagen()`: Gemini 3.5 Flash con la imagen en el mensaje, rúbrica de 1 a 5 por criterio y parseo con `PydanticOutputParser(AnalisisImagen)`.
 - `resolver_problema()`: Gemini 3.6 Flash con rol de asesor y parseo con `PydanticOutputParser(Diagnostico)`.
-- `temperature` baja (0 a 0.3).
+- `temperature` 1.0, la recomendada para Gemini 3.
 - **Entrega:** las 2 tools con salidas validadas.
-- **Estado:** implementadas en `tools_aulas.py` (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa la misma `GOOGLE_API_KEY` del análisis. El Bloque 3 debe guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]` antes de analizar. Prueba en `practica-3.ipynb` (secciones 9 a 13).
+- **Estado:** ✅ implementadas en `tools_aulas.py` y **probadas en Colab** (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa la misma `GOOGLE_API_KEY` del análisis. El Bloque 3 debe guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]` antes de analizar. Prueba en `practica-3.ipynb` (secciones 9 a 13).
 
 ### Bloque 3 – Agente e integración
 - Agente único con `create_agent(model=ChatGoogleGenerativeAI(...), tools=TOOLS, system_prompt=...)`, como en el notebook 12-06.
@@ -173,10 +173,18 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - Guion del pitch (máx. 5 min, **participan los 4 integrantes**) y subida a YouTube.
 - Armar el ZIP final.
 
-### ¿Cómo se coordinan?
-Gracias a los `MOCK`, **los 4 bloques trabajan en paralelo**. Solo hay dos puntos de dependencia:
-1. **Integración:** los bloques 1 y 2 entregan sus tools reales al bloque 3.
-2. **Caso de estudio:** el bloque 4 necesita las 5 imágenes, la traza y el reporte de la corrida real.
+### Estado actual (9 dic)
+
+| Bloque | Estado | Pendiente |
+|---|---|---|
+| 1 – Generación | ✅ Probado en Colab | Descargar las 5 imágenes de la corrida final (`imagenes/`); preparar su parte del video |
+| 2 – Análisis y diagnóstico | ✅ Probado en Colab | Pasar al Bloque 4 la rúbrica, los prompts y la elección de modelos; preparar su parte del video |
+| 3 – Agente e integración | ⏳ En curso | Crear el agente con `TOOLS`, implementar `generar_reporte`, memoria y trazabilidad; corrida final |
+| 4 – Documentación y video | ⏳ En curso | Informe PDF, video pitch, ZIP |
+
+**Dependencias que quedan:**
+1. El Bloque 3 integra las tools en el agente (importar `tools_aulas`, llamar `cargar_pipeline_flux()` y guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]`).
+2. El Bloque 4 necesita las 5 imágenes, la traza y el reporte de la corrida final del agente.
 
 ### Cronograma
 
