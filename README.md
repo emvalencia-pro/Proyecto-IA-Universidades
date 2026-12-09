@@ -156,6 +156,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - `resolver_problema()`: Groq con rol de asesor y parseo con `PydanticOutputParser(Diagnostico)`.
 - `temperature` baja (0 a 0.3).
 - **Entrega:** las 2 tools con salidas validadas.
+- **Estado:** implementadas en `contrato_tools.py` (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa el mismo cliente de Groq del Bloque 1. El Bloque 3 debe guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]` antes de analizar. Prueba en `practica-3.ipynb` (secciones 10 a 14).
 
 ### Bloque 3 – Agente e integración
 - Agente único con `create_agent(model=ChatGoogleGenerativeAI(...), tools=TOOLS, system_prompt=...)`, como en el notebook 12-06.
@@ -221,7 +222,7 @@ ZIP en Google Classroom: **`practica3-grupo-1–equipo-6.zip`** (con el guion la
 ```
 ├── README.md
 ├── contrato_tools.py      # contrato de las tools (versión MOCK + esquemas Pydantic)
-├── practica-3.ipynb  # prueba en Colab de generar_imagen_flux (Bloque 1)
+├── practica-3.ipynb  # pruebas en Colab de los bloques 1 y 2
 ├── enunciado/             # enunciado de la práctica
 └── diapositivas/          # material de clase (PDFs, notebooks 10-xx y 12-xx, Chinook.db)
 ```
