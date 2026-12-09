@@ -147,7 +147,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - Plantilla de prompt que el LLM de Groq llena con los parámetros del usuario (estilo fijo, restricciones y los 5 enfoques).
 - Implementar `generar_imagen_flux()`: Groq → prompt → FLUX.1 local (código del notebook `11-05`) → imagen en `imagenes/`, con semilla fija.
 - **Entrega:** tool funcionando, con prompts e imágenes guardados.
-- **Estado:** implementada en `contrato_tools.py`. El Bloque 3 debe llamar `cargar_pipeline_flux()` una vez antes de crear el agente. Prueba en `bloque1_generacion_imagenes.ipynb`.
+- **Estado:** implementada en `contrato_tools.py`. El Bloque 3 debe llamar `cargar_pipeline_flux()` una vez antes de crear el agente. Prueba en `practica-3.ipynb`.
 
 ### Bloque 2 – Análisis y diagnóstico
 - `analizar_imagen()`: Gemini 3.5 Flash con la imagen en el mensaje, rúbrica de 1 a 5 por criterio y parseo con `PydanticOutputParser(AnalisisImagen)`.
@@ -219,7 +219,7 @@ ZIP en Google Classroom: **`practica3-grupo-1–equipo-6.zip`** (con el guion la
 ```
 ├── README.md
 ├── contrato_tools.py      # contrato de las tools (versión MOCK + esquemas Pydantic)
-├── bloque1_generacion_imagenes.ipynb  # prueba en Colab de generar_imagen_flux (Bloque 1)
+├── practica-3.ipynb  # prueba en Colab de generar_imagen_flux (Bloque 1)
 ├── enunciado/             # enunciado de la práctica
 └── diapositivas/          # material de clase (PDFs, notebooks 10-xx y 12-xx, Chinook.db)
 ```
