@@ -51,7 +51,7 @@ MODELO_FLUX = "black-forest-labs/FLUX.1-schnell"   # local, como en el notebook 
 LLM_AGENTE = "gemini-3.1-flash-lite"       # orquesta el agente (como en 12-06)
 LLM_PROMPTS = "openai/gpt-oss-20b"         # Groq: construye prompts para FLUX (10-03)
 LLM_VISION = "gemini-3.5-flash"            # Gemini: analiza las imágenes (10-07/10-08)
-LLM_DIAGNOSTICO = "openai/gpt-oss-20b"     # Groq: diagnóstico, con su propio rol y prompt
+LLM_DIAGNOSTICO = "gemini-3.6-flash"       # Gemini: diagnóstico (el más capaz de 10-08)
 
 CARPETA_IMAGENES = "imagenes"
 CARPETA_REPORTES = "reportes"
@@ -388,6 +388,274 @@ def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
 
 
 # ---------------------------------------------------------------------------
+# BLOQUE 2 - utilidades compartidas por analizar_imagen y resolver_problema
+# ---------------------------------------------------------------------------
+MODELO_GEMINI_VISION = None   # se crea una sola vez con obtener_gemini_vision()
+
+# Gemini 3 se recomienda con la temperatura por defecto (1.0); la consistencia
+# la garantizan la rúbrica, el parser de Pydantic y el reintento.
+TEMPERATURA_VISION = 1.0
+# El diagnóstico también es Gemini 3: misma temperatura recomendada.
+TEMPERATURA_DIAGNOSTICO = 1.0
+MODELO_GEMINI_DIAGNOSTICO = None   # se crea una sola vez con obtener_gemini_diagnostico()
+
+# Rúbrica de 1 a 5 por criterio: le dice al LLM de visión qué significa cada
+# puntaje, para que las 5 aulas se evalúen con la misma vara.
+RUBRICA = {
+    "iluminacion": {
+        1: "aula oscura, sin ventanas visibles ni luz artificial suficiente",
+        3: "luz aceptable pero con zonas oscuras o reflejos sobre el tablero",
+        5: "luz natural abundante y pareja en todos los puestos, más luz artificial de apoyo",
+    },
+    "ventilacion": {
+        1: "sin ventanas que se abran ni ventiladores; sensación de encierro",
+        3: "algunas ventanas o un ventilador, sin ventilación cruzada",
+        5: "ventilación cruzada (ventanas en lados opuestos) y ventiladores; apta para clima cálido",
+    },
+    "distribucion": {
+        1: "puestos amontonados, pasillos bloqueados, no caben los estudiantes",
+        3: "orden funcional pero rígido o con poco espacio de circulación",
+        5: "mobiliario ordenado y flexible, pasillos amplios, todos ven el tablero",
+    },
+    "accesibilidad": {
+        1: "escalones o barreras; una silla de ruedas no podría entrar ni moverse",
+        3: "se puede entrar, pero la circulación o el puesto adaptado son limitados",
+        5: "rampa o acceso a nivel, pasillos anchos, giro libre y puesto adaptado",
+    },
+    "ambiente_color": {
+        1: "aula descuidada, desordenada o con colores oscuros y pesados",
+        3: "aula limpia pero neutra, sin elementos que la hagan agradable",
+        5: "colores claros y cálidos, orden, plantas o material pedagógico; ambiente acogedor",
+    },
+}
+
+SYSTEM_ANALISIS = (
+    "Eres un experto en diseño de ambientes de aprendizaje y bienestar estudiantil. "
+    "Evalúas fotografías de aulas de forma objetiva, basándote solo en lo que se ve "
+    "en la imagen. Respondes únicamente con el JSON pedido, en español."
+)
+
+PLANTILLA_ANALISIS = """Evalúa el aula de la imagen para este caso:
+{contexto}
+
+La imagen se generó con este prompt (enfoque "{enfoque}"):
+"{prompt}"
+
+Puntúa cada criterio de 1 (muy malo) a 5 (excelente) con esta rúbrica
+(2 y 4 son puntos intermedios):
+{rubrica}
+
+Además:
+- "observaciones": un objeto con UNA frase corta por cada criterio
+  (claves: {claves}), explicando qué ves que justifica el puntaje.
+- "fortalezas" y "problemas": de 2 a 4 frases cortas cada uno, pensando en el caso.
+- "coincide_con_prompt": true si la imagen muestra lo principal que pedía el prompt.
+
+{formato}"""
+
+SYSTEM_DIAGNOSTICO = (
+    "Eres un asesor en diseño de ambientes de aprendizaje para instituciones "
+    "educativas públicas de Colombia. Con base en evaluaciones de varias propuestas "
+    "de aula, emites un diagnóstico claro y recomendaciones realistas y priorizadas. "
+    "Respondes únicamente con el JSON pedido, en español."
+)
+
+PLANTILLA_DIAGNOSTICO = """Caso del usuario:
+{contexto}
+
+Se evaluaron {n} propuestas de aula. Para cada una tienes su enfoque, los puntajes
+(1 a 5), el Índice de Bienestar (0-100), las fortalezas y los problemas:
+
+{evaluaciones}
+
+Tareas:
+1. "diagnostico_general": 3 a 5 frases sobre qué tan bien responden las propuestas
+   al caso y cuáles son las carencias comunes.
+2. "aula_recomendada": el id de la mejor opción para ESTE caso (no solo la de mayor
+   índice: considera el presupuesto y las necesidades especiales).
+3. "ranking": TODOS estos ids ordenados de mejor a peor: {ids}.
+4. "recomendaciones": de 4 a 6 acciones concretas para mejorar el aula recomendada,
+   realistas para un presupuesto {presupuesto}. "aspecto" debe ser uno de: {claves}.
+   "prioridad": alta, media o baja; "costo": bajo, medio o alto.
+5. "justificacion": por qué elegiste esa aula y ese orden, citando puntajes o índices.
+
+{formato}"""
+
+
+def _texto_respuesta(respuesta) -> str:
+    """Saca el texto de la respuesta de un chat model de LangChain.
+    Gemini 3 puede devolver el contenido como lista de bloques en vez de str."""
+    contenido = respuesta.content
+    if isinstance(contenido, str):
+        return contenido
+    partes = []
+    for bloque in contenido:
+        if isinstance(bloque, str):
+            partes.append(bloque)
+        elif isinstance(bloque, dict) and bloque.get("type") == "text":
+            partes.append(bloque.get("text", ""))
+    return "".join(partes)
+
+
+def _contexto_caso() -> str:
+    """Texto con los parámetros del usuario guardados en REGISTRO (Bloque 3)."""
+    ctx = REGISTRO.get("contexto_usuario") or {}
+    if not ctx:
+        return "- (sin parámetros registrados del usuario)"
+    return "\n".join(f"- {k.replace('_', ' ')}: {v}" for k, v in ctx.items())
+
+
+def obtener_gemini_vision():
+    """Crea (una vez) el modelo de visión de Gemini con ChatGoogleGenerativeAI
+    (como en los notebooks 12-01 a 12-06). La key se lee de los Secrets de
+    Colab con userdata.get("GOOGLE_API_KEY") o de la variable de entorno."""
+    global MODELO_GEMINI_VISION
+    if MODELO_GEMINI_VISION is None:
+        import os
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        if not os.environ.get("GOOGLE_API_KEY"):
+            from google.colab import userdata
+            os.environ["GOOGLE_API_KEY"] = userdata.get("GOOGLE_API_KEY")
+        MODELO_GEMINI_VISION = ChatGoogleGenerativeAI(
+            model=LLM_VISION,
+            temperature=TEMPERATURA_VISION,
+            google_api_key=os.environ["GOOGLE_API_KEY"],
+        )
+    return MODELO_GEMINI_VISION
+
+
+def _con_reintento_429(funcion):
+    """Ejecuta `funcion`; si la API responde 429 (límite de uso de las keys
+    compartidas), espera un minuto y reintenta una sola vez."""
+    import time
+    try:
+        return funcion()
+    except Exception as e:
+        if "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e):
+            time.sleep(60)
+            return funcion()
+        raise
+
+
+def analizar_con_gemini(id_imagen: str) -> AnalisisImagen:
+    """LLM 2: envía la imagen (base64) y el prompt de análisis a Gemini y
+    valida la respuesta con PydanticOutputParser (notebook 12-04).
+    Si la respuesta no cumple el formato, reintenta una vez indicándole el error."""
+    import base64
+    from langchain_core.messages import HumanMessage, SystemMessage
+    from langchain_core.output_parsers import PydanticOutputParser
+
+    datos_imagen = REGISTRO["imagenes"][id_imagen]
+    with open(datos_imagen["ruta"], "rb") as f:
+        imagen_b64 = base64.b64encode(f.read()).decode("utf-8")
+
+    parser = PydanticOutputParser(pydantic_object=AnalisisImagen)
+    rubrica = "\n".join(
+        f"- {c}: " + "; ".join(f"{p} = {d}" for p, d in niveles.items())
+        for c, niveles in RUBRICA.items()
+    )
+    texto = PLANTILLA_ANALISIS.format(
+        contexto=_contexto_caso(),
+        enfoque=datos_imagen.get("enfoque", ""),
+        prompt=datos_imagen.get("prompt", ""),
+        rubrica=rubrica,
+        claves=", ".join(CRITERIOS),
+        formato=parser.get_format_instructions(),
+    )
+    mensajes = [
+        SystemMessage(content=SYSTEM_ANALISIS),
+        HumanMessage(content=[
+            {"type": "text", "text": texto},
+            {"type": "image_url", "image_url": f"data:image/png;base64,{imagen_b64}"},
+        ]),
+    ]
+    modelo = obtener_gemini_vision()
+    ultimo_error = None
+    for _ in range(2):
+        respuesta = _con_reintento_429(lambda: modelo.invoke(mensajes))
+        texto_resp = _texto_respuesta(respuesta)
+        try:
+            return parser.parse(texto_resp)
+        except Exception as e:
+            ultimo_error = e
+            mensajes = mensajes + [
+                respuesta,
+                HumanMessage(content=f"Tu respuesta no cumplió el formato ({e}). "
+                                     "Responde de nuevo SOLO con el JSON válido."),
+            ]
+    raise ValueError(f"Gemini no devolvió un JSON válido: {ultimo_error}")
+
+
+def obtener_gemini_diagnostico():
+    """Crea (una vez) el modelo de diagnóstico (LLM 3) con ChatGoogleGenerativeAI.
+    Usa la misma GOOGLE_API_KEY que el modelo de visión."""
+    global MODELO_GEMINI_DIAGNOSTICO
+    if MODELO_GEMINI_DIAGNOSTICO is None:
+        import os
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        obtener_gemini_vision()   # asegura que la key esté cargada
+        MODELO_GEMINI_DIAGNOSTICO = ChatGoogleGenerativeAI(
+            model=LLM_DIAGNOSTICO,
+            temperature=TEMPERATURA_DIAGNOSTICO,
+            google_api_key=os.environ["GOOGLE_API_KEY"],
+        )
+    return MODELO_GEMINI_DIAGNOSTICO
+
+
+def diagnosticar_con_gemini(ids_imagenes: List[str]) -> Diagnostico:
+    """LLM 3: arma el resumen de las evaluaciones y pide el diagnóstico a
+    Gemini (LLM_DIAGNOSTICO) con un rol propio de asesor. Valida con
+    PydanticOutputParser y revisa que los ids devueltos existan."""
+    from langchain_core.messages import HumanMessage, SystemMessage
+    from langchain_core.output_parsers import PydanticOutputParser
+
+    parser = PydanticOutputParser(pydantic_object=Diagnostico)
+    indices = {r["id_imagen"]: r for r in REGISTRO["indices"]["resultados"]}
+    bloques = []
+    for i in ids_imagenes:
+        a = REGISTRO["analisis"][i]
+        enfoque = REGISTRO["imagenes"].get(i, {}).get("enfoque", "")
+        bloques.append(
+            f"[{i}] enfoque: {enfoque}\n"
+            f"  puntajes: {json.dumps(a['puntajes'], ensure_ascii=False)}\n"
+            f"  índice: {indices[i]['indice']} ({indices[i]['nivel']})\n"
+            f"  fortalezas: {'; '.join(a['fortalezas'])}\n"
+            f"  problemas: {'; '.join(a['problemas'])}"
+        )
+    presupuesto = (REGISTRO.get("contexto_usuario") or {}).get("presupuesto", "dado")
+    texto = PLANTILLA_DIAGNOSTICO.format(
+        contexto=_contexto_caso(),
+        n=len(ids_imagenes),
+        evaluaciones="\n\n".join(bloques),
+        ids=", ".join(ids_imagenes),
+        presupuesto=presupuesto,
+        claves=", ".join(CRITERIOS),
+        formato=parser.get_format_instructions(),
+    )
+    mensajes = [SystemMessage(content=SYSTEM_DIAGNOSTICO), HumanMessage(content=texto)]
+    modelo = obtener_gemini_diagnostico()
+    ultimo_error = None
+    for _ in range(2):
+        respuesta = _con_reintento_429(lambda: modelo.invoke(mensajes))
+        texto_resp = _texto_respuesta(respuesta)
+        try:
+            diagnostico = parser.parse(texto_resp)
+            if diagnostico.aula_recomendada not in ids_imagenes:
+                raise ValueError(f"aula_recomendada '{diagnostico.aula_recomendada}' no es un id válido")
+            if sorted(diagnostico.ranking) != sorted(ids_imagenes):
+                raise ValueError(f"el ranking debe tener exactamente estos ids: {ids_imagenes}")
+            return diagnostico
+        except Exception as e:
+            ultimo_error = e
+            mensajes = mensajes + [
+                respuesta,
+                HumanMessage(content=f"Tu respuesta no cumplió el formato ({e}). "
+                                     "Responde de nuevo SOLO con el JSON válido."),
+            ]
+    raise ValueError(f"Gemini no devolvió un diagnóstico válido: {ultimo_error}")
+
+
+# ---------------------------------------------------------------------------
 # TOOL 2 - analizar_imagen  (responsable: Bloque 2)
 # ---------------------------------------------------------------------------
 @tool
@@ -395,9 +663,9 @@ def analizar_imagen(id_imagen: str) -> str:
     """Analiza una imagen ya generada con Gemini (LLM_VISION).
     Puntúa cada criterio de CRITERIOS de 1 (muy malo) a 5 (excelente).
 
-    Implementación real (Bloque 2):
+    Implementación (Bloque 2):
     - ChatGoogleGenerativeAI(model=LLM_VISION), enviando la imagen en base64
-      dentro de un HumanMessage (contenido tipo "image_url").
+      dentro de un HumanMessage (contenido tipo "image_url"), con RUBRICA.
     - Parseo con PydanticOutputParser(pydantic_object=AnalisisImagen).
 
     Salida JSON:
@@ -414,16 +682,13 @@ def analizar_imagen(id_imagen: str) -> str:
     entrada = {"id_imagen": id_imagen}
     if id_imagen not in REGISTRO["imagenes"]:
         return json.dumps({"error": f"No existe la imagen {id_imagen}"})
-    # --- MOCK: reemplazar por Gemini + PydanticOutputParser ---
-    analisis = AnalisisImagen(
-        puntajes=Puntajes(**{c: 3 for c in CRITERIOS}),
-        observaciones={c: "MOCK" for c in CRITERIOS},
-        fortalezas=["MOCK"],
-        problemas=["MOCK"],
-        coincide_con_prompt=True,
-    )
-    # --- fin MOCK ---
-    salida = {"id_imagen": id_imagen, **analisis.model_dump()}
+    try:
+        analisis = analizar_con_gemini(id_imagen)
+    except Exception as e:
+        error = {"error": f"Fallo de Gemini al analizar {id_imagen}: {e}"}
+        registrar_traza("analizar_imagen", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
+    salida = {"id_imagen": id_imagen, "modelo": LLM_VISION, **analisis.model_dump()}
     REGISTRO["analisis"][id_imagen] = salida
     return _ok("analizar_imagen", entrada, salida)
 
@@ -465,12 +730,12 @@ def calcular_indice_bienestar(ids_imagenes: List[str]) -> str:
 # ---------------------------------------------------------------------------
 @tool
 def resolver_problema(ids_imagenes: List[str]) -> str:
-    """Emite el diagnóstico final con Groq (LLM_DIAGNOSTICO) usando los
+    """Emite el diagnóstico final con Gemini (LLM_DIAGNOSTICO) usando los
     análisis, los índices y el contexto del usuario guardados en REGISTRO.
 
-    Implementación real (Bloque 2):
-    - SDK `groq` (notebook 10-03) con LLM_DIAGNOSTICO y un rol propio
-      ("asesor en diseño de ambientes de aprendizaje").
+    Implementación (Bloque 2):
+    - ChatGoogleGenerativeAI(model=LLM_DIAGNOSTICO) con un rol propio
+      (SYSTEM_DIAGNOSTICO: "asesor en diseño de ambientes de aprendizaje").
     - Pedir el formato con parser.get_format_instructions() y validar con
       PydanticOutputParser(pydantic_object=Diagnostico).
 
@@ -489,17 +754,16 @@ def resolver_problema(ids_imagenes: List[str]) -> str:
     entrada = {"ids_imagenes": ids_imagenes}
     if REGISTRO["indices"] is None:
         return json.dumps({"error": "Primero ejecutar calcular_indice_bienestar"})
-    # --- MOCK: reemplazar por Groq + PydanticOutputParser ---
-    diagnostico = Diagnostico(
-        diagnostico_general="MOCK",
-        aula_recomendada=REGISTRO["indices"]["mejor_aula"],
-        ranking=list(ids_imagenes),
-        recomendaciones=[Recomendacion(aspecto="iluminacion", accion="MOCK",
-                                       prioridad="alta", costo="bajo")],
-        justificacion="MOCK",
-    )
-    # --- fin MOCK ---
-    salida = diagnostico.model_dump()
+    faltan = [i for i in ids_imagenes if i not in REGISTRO["analisis"]]
+    if faltan:
+        return json.dumps({"error": f"Faltan análisis de: {faltan}"})
+    try:
+        diagnostico = diagnosticar_con_gemini(list(ids_imagenes))
+    except Exception as e:
+        error = {"error": f"Fallo de Gemini en el diagnóstico: {e}"}
+        registrar_traza("resolver_problema", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
+    salida = {"modelo": LLM_DIAGNOSTICO, **diagnostico.model_dump()}
     REGISTRO["diagnostico"] = salida
     return _ok("resolver_problema", entrada, salida)
 
