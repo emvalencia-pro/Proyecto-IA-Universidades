@@ -69,6 +69,8 @@ Instalación base:
 
 **Lo único que no está en el material:** el envío de imágenes a Gemini para analizarlas. El enunciado lo exige, así que se hace con el mismo `ChatGoogleGenerativeAI`, enviando la imagen en base64 dentro de un `HumanMessage`.
 
+**Bloque 1 – librerías fuera del material:** `diffusers` (la librería oficial de Hugging Face para FLUX.1; la diapositiva de difusores ya usa su `StableDiffusionPipeline`) y `bitsandbytes` (cuantización a 4 bits para que FLUX quepa en la T4). Ninguna está prohibida por el enunciado. Si el notebook `11-05` carga FLUX sin `bitsandbytes`, se cambia `cargar_pipeline_flux()` por ese código.
+
 > ⚠️ Falta subir al repo el notebook `11-05` de FLUX para adaptar la tool del Bloque 1 con ese mismo código.
 
 ---
