@@ -143,6 +143,180 @@ def _ok(tool_name: str, entrada: dict, salida: dict) -> str:
 # ---------------------------------------------------------------------------
 # TOOL 1 - generar_imagen_flux  (responsable: Bloque 1)
 # ---------------------------------------------------------------------------
+# Parámetros de generación de FLUX.1-schnell (pocos pasos, resolución moderada)
+FLUX_PASOS = 4            # schnell está destilado para generar en ~4 pasos
+FLUX_ANCHO = 768          # formato horizontal: plano general del aula
+FLUX_ALTO = 512
+SEMILLA_BASE = 42         # aula_01 -> 42, aula_02 -> 43, ... (reproducible)
+MAX_PALABRAS_PROMPT = 70
+
+# Objetos pesados: se crean UNA sola vez con cargar_pipeline_flux() y
+# obtener_cliente_groq(), fuera de la tool (si FLUX se cargara en cada
+# llamada, la T4 se quedaría sin memoria).
+PIPE_FLUX = None
+CLIENTE_GROQ = None
+
+# Plantilla que recibe el LLM 1 (Groq). Estrategia de prompt engineering:
+# - rol fijo (experto en prompts para modelos de difusión),
+# - contexto del caso (parámetros del usuario),
+# - un ENFOQUE distinto por variación para que las 5 aulas sean diferentes,
+# - estilo y restricciones fijos para que las 5 sean comparables entre sí,
+# - formato de salida estricto (solo el prompt, en inglés, <= 70 palabras).
+SYSTEM_PROMPT_FLUX = (
+    "You are an expert prompt engineer for text-to-image diffusion models "
+    "(FLUX.1). You write precise, visual, concrete prompts in English. "
+    "You answer ONLY with the final prompt: no titles, no quotes, no explanations."
+)
+
+PLANTILLA_PROMPT_FLUX = """Write ONE prompt for FLUX.1 that shows a classroom design proposal.
+
+Case (parameters given by the user, in Spanish):
+- Educational level: {nivel_educativo}
+- Climate: {clima}
+- Number of students: {num_estudiantes} (show that many desks/seats)
+- Budget: {presupuesto}
+- Special needs: {necesidades_especiales}
+
+Design focus of this variation ({variacion} of 5): {enfoque}
+{detalle_enfoque}
+
+Fixed style (always include): realistic photograph, wide-angle general shot of
+the whole classroom, natural daylight, eye-level camera, sharp details.
+
+Restrictions (always include): no text, letters or signs in the image; no
+people in the foreground; the entire classroom must be visible.
+
+Rules: describe concrete visible elements (furniture layout, windows, fans,
+lighting, colors, floor, accessibility features). Make the design focus
+clearly visible. Return only the prompt, in English, maximum {max_palabras} words."""
+
+# Detalle visual de cada enfoque, para que la diferencia se note en la imagen
+DETALLE_ENFOQUES = {
+    1: "Desks aligned in straight rows facing the board; conventional layout.",
+    2: "Large open windows on both sides, cross ventilation, ceiling fans, "
+       "bright natural light, light-colored walls.",
+    3: "Tables grouped in clusters of 4-6 students, flexible furniture, "
+       "wide aisles between groups, collaborative corners.",
+    4: "Fully accessible: an entrance ramp, wide circulation paths, an "
+       "adapted desk for a wheelchair user and free turning space.",
+    5: "Low-cost improvements: recycled or simple wooden furniture, painted "
+       "walls, handmade decorations, plants, simple fans.",
+}
+
+
+def cargar_pipeline_flux():
+    """Carga FLUX.1-schnell en la GPU UNA sola vez y lo deja en PIPE_FLUX.
+
+    Ejecutar en una celda ANTES de crear el agente. Optimizaciones para la
+    T4 de Colab (15 GB de VRAM, ~12 GB de RAM):
+    - transformer y text_encoder_2 (T5-XXL) cuantizados a 4 bits (NF4) con
+      bitsandbytes, porque en bfloat16 completos no caben;
+    - enable_model_cpu_offload(): cada componente sube a la GPU solo
+      mientras se usa.
+    NOTA: si el notebook de clase 11-05 usa otra forma de carga, reemplazar
+    el cuerpo de esta función por ese código (la tool no cambia).
+    """
+    global PIPE_FLUX
+    if PIPE_FLUX is not None:
+        return PIPE_FLUX
+    import torch
+    from diffusers import FluxPipeline, PipelineQuantizationConfig
+
+    cuantizacion = PipelineQuantizationConfig(
+        quant_backend="bitsandbytes_4bit",
+        quant_kwargs={
+            "load_in_4bit": True,
+            "bnb_4bit_quant_type": "nf4",
+            "bnb_4bit_compute_dtype": torch.bfloat16,
+        },
+        components_to_quantize=["transformer", "text_encoder_2"],
+    )
+    pipe = FluxPipeline.from_pretrained(
+        MODELO_FLUX,
+        quantization_config=cuantizacion,
+        torch_dtype=torch.bfloat16,
+    )
+    pipe.enable_model_cpu_offload()
+    PIPE_FLUX = pipe
+    return PIPE_FLUX
+
+
+def obtener_cliente_groq():
+    """Crea (una vez) el cliente de Groq. La key se lee de los Secrets de
+    Colab con userdata.get("GROQ_API_KEY") o de la variable de entorno."""
+    global CLIENTE_GROQ
+    if CLIENTE_GROQ is None:
+        import os
+        from groq import Groq
+        if not os.environ.get("GROQ_API_KEY"):
+            from google.colab import userdata
+            os.environ["GROQ_API_KEY"] = userdata.get("GROQ_API_KEY")
+        CLIENTE_GROQ = Groq()
+    return CLIENTE_GROQ
+
+
+def construir_prompt_flux(variacion: int, nivel_educativo: str, clima: str,
+                          num_estudiantes: int, presupuesto: str,
+                          necesidades_especiales: str) -> str:
+    """LLM 1: llena la plantilla con los parámetros del usuario y el enfoque
+    de la variación, y le pide a Groq (gpt-oss-20b) el prompt para FLUX.
+    Si Groq responde 429 (límite de uso), espera un minuto y reintenta."""
+    import time
+    mensaje = PLANTILLA_PROMPT_FLUX.format(
+        nivel_educativo=nivel_educativo, clima=clima,
+        num_estudiantes=num_estudiantes, presupuesto=presupuesto,
+        necesidades_especiales=necesidades_especiales, variacion=variacion,
+        enfoque=ENFOQUES[variacion], detalle_enfoque=DETALLE_ENFOQUES[variacion],
+        max_palabras=MAX_PALABRAS_PROMPT,
+    )
+    cliente = obtener_cliente_groq()
+    for intento in range(2):
+        try:
+            respuesta = cliente.chat.completions.create(
+                model=LLM_PROMPTS,
+                messages=[{"role": "system", "content": SYSTEM_PROMPT_FLUX},
+                          {"role": "user", "content": mensaje}],
+                temperature=0.7,
+                max_completion_tokens=1024,   # incluye tokens de razonamiento
+                reasoning_effort="low",
+            )
+            break
+        except Exception as e:
+            if "429" in str(e) and intento == 0:
+                time.sleep(60)
+            else:
+                raise
+    prompt = (respuesta.choices[0].message.content or "").strip().strip('"')
+    if not prompt:
+        raise ValueError("Groq devolvió un prompt vacío")
+    # Recorte de seguridad: FLUX pierde detalle con prompts muy largos
+    palabras = prompt.split()
+    if len(palabras) > MAX_PALABRAS_PROMPT + 15:
+        prompt = " ".join(palabras[:MAX_PALABRAS_PROMPT + 15])
+    return prompt
+
+
+def generar_con_flux(prompt: str, semilla: int, ruta: str) -> None:
+    """Genera la imagen con el pipeline ya cargado y la guarda en `ruta`.
+    Usa una semilla fija para que el resultado sea reproducible."""
+    import os
+    import torch
+    if PIPE_FLUX is None:
+        raise RuntimeError("FLUX no está cargado: ejecutar cargar_pipeline_flux() antes")
+    generador = torch.Generator("cpu").manual_seed(semilla)
+    imagen = PIPE_FLUX(
+        prompt=prompt,
+        num_inference_steps=FLUX_PASOS,
+        guidance_scale=0.0,          # schnell no usa guidance
+        max_sequence_length=256,     # límite de tokens de T5 para schnell
+        width=FLUX_ANCHO,
+        height=FLUX_ALTO,
+        generator=generador,
+    ).images[0]
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    imagen.save(ruta)
+
+
 @tool
 def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
                         num_estudiantes: int, presupuesto: str,
@@ -151,9 +325,9 @@ def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
     de Groq (LLM_PROMPTS) a partir de los parámetros del usuario y del enfoque
     de la variación (1 a 5). Llamar una vez por cada variación.
 
-    Implementación real (Bloque 1):
-    - Prompt: SDK `groq` (notebook 10-03) con LLM_PROMPTS.
-    - Imagen: FLUX.1 local, adaptando el código del notebook de clase 11-05.
+    Implementación (Bloque 1):
+    - Prompt: SDK `groq` (notebook 10-03) con LLM_PROMPTS y PLANTILLA_PROMPT_FLUX.
+    - Imagen: FLUX.1-schnell local (cargado antes con cargar_pipeline_flux()).
 
     Salida JSON:
     {
@@ -167,18 +341,48 @@ def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
     }
     """
     entrada = locals().copy()
-    # --- MOCK: reemplazar por Groq (prompt) + FLUX.1 local (imagen) ---
+    if variacion not in ENFOQUES:
+        return json.dumps({"error": f"variacion debe estar entre 1 y 5 (llegó {variacion})"})
     id_imagen = f"aula_{variacion:02d}"
+    ruta = f"{CARPETA_IMAGENES}/{id_imagen}.png"
+    semilla = SEMILLA_BASE + variacion - 1
+    if PIPE_FLUX is None:  # se revisa antes de gastar cupo de Groq
+        error = {"error": "FLUX no está cargado: ejecutar cargar_pipeline_flux() antes del agente"}
+        registrar_traza("generar_imagen_flux", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
+
+    # 1) LLM 1 (Groq) construye el prompt
+    try:
+        prompt = construir_prompt_flux(variacion, nivel_educativo, clima,
+                                       num_estudiantes, presupuesto,
+                                       necesidades_especiales)
+    except Exception as e:
+        error = {"error": f"Fallo de Groq al crear el prompt: {e}"}
+        registrar_traza("generar_imagen_flux", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
+
+    # 2) FLUX.1-schnell genera y guarda la imagen
+    try:
+        generar_con_flux(prompt, semilla, ruta)
+    except Exception as e:
+        try:  # si fue falta de memoria, liberar la GPU para el siguiente intento
+            import torch
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+        error = {"error": f"Fallo de FLUX al generar la imagen: {e}", "prompt": prompt}
+        registrar_traza("generar_imagen_flux", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
+
     salida = {
         "id_imagen": id_imagen,
         "variacion": variacion,
-        "enfoque": ENFOQUES.get(variacion, "libre"),
-        "prompt": "MOCK prompt",
-        "ruta": f"{CARPETA_IMAGENES}/{id_imagen}.png",
+        "enfoque": ENFOQUES[variacion],
+        "prompt": prompt,
+        "ruta": ruta,
         "modelo": MODELO_FLUX,
-        "semilla": 42,
+        "semilla": semilla,
     }
-    # --- fin MOCK ---
     REGISTRO["imagenes"][id_imagen] = salida
     return _ok("generar_imagen_flux", entrada, salida)
 
