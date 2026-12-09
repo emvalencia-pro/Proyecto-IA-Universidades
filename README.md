@@ -35,7 +35,7 @@ Usuario (parámetros del aula)
         ▼
 Agente único (LangChain 1.0, create_agent + Gemini 3.1 Flash Lite)
         │
-        ├─ generar_imagen_flux  ×5   → LLM 1 (Groq gpt-oss-20b) arma el prompt + FLUX.1-schnell local genera la imagen
+        ├─ generar_imagen_flux  ×5   → LLM 1 (Groq gpt-oss-20b) arma el prompt + FLUX.1-schnell (Inference API de Hugging Face) genera la imagen
         ├─ analizar_imagen      ×5   → LLM 2 (Gemini 3.5 Flash, visión) puntúa cada aula
         ├─ calcular_indice_bienestar → índice 0-100 por aula (sin LLM)
         ├─ resolver_problema         → LLM 3 (Gemini 3.6 Flash, rol de asesor) diagnóstico y recomendaciones
@@ -59,7 +59,7 @@ Todo se basa en los notebooks de la carpeta `diapositivas/`:
 | Agente | `from langchain.agents import create_agent` + `agent.stream(...)` | 12-05, 12-06 |
 | Parseo de salidas | `PydanticOutputParser` + `pydantic.BaseModel` | 12-04 |
 | Memoria | `ChatMessageHistory` (`langchain_community`) | 12-03 |
-| FLUX.1 | Código del notebook local de clase `11-05_FLUX_Generacion_Imagenes_Local.ipynb` | Diapositiva *IA_Generativa-Imágenes* |
+| FLUX.1 | `huggingface_hub.InferenceClient` (Inference API de Hugging Face) | Diapositiva *IA_Generativa-Imágenes* |
 
 Instalación base:
 
@@ -69,9 +69,8 @@ Instalación base:
 
 **Lo único que no está en el material:** el envío de imágenes a Gemini para analizarlas. El enunciado lo exige, así que se hace con el mismo `ChatGoogleGenerativeAI`, enviando la imagen en base64 dentro de un `HumanMessage`.
 
-**Bloque 1 – librerías fuera del material:** `diffusers` (la librería oficial de Hugging Face para FLUX.1; la diapositiva de difusores ya usa su `StableDiffusionPipeline`) y `bitsandbytes` (cuantización a 4 bits para que FLUX quepa en la T4). Ninguna está prohibida por el enunciado. Si el notebook `11-05` carga FLUX sin `bitsandbytes`, se cambia `cargar_pipeline_flux()` por ese código.
+**Bloque 1 – librería fuera del material:** `huggingface_hub` (`InferenceClient`), para ejecutar FLUX.1-schnell en Hugging Face. Se intentó cargar FLUX localmente con `diffusers` + `bitsandbytes`, pero en Colab gratis la carga agota los ~12 GB de RAM y la sesión se reinicia. Ese código quedó disponible con `MODO_FLUX = "local"`.
 
-> ⚠️ Falta subir al repo el notebook `11-05` de FLUX para adaptar la tool del Bloque 1 con ese mismo código.
 
 ---
 
@@ -121,13 +120,13 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 | Rol | Modelo | Proveedor |
 |---|---|---|
 | Orquestador del agente | `gemini-3.1-flash-lite` | Gemini |
-| Generación de imágenes | `black-forest-labs/FLUX.1-schnell` (local) | Hugging Face |
+| Generación de imágenes | `black-forest-labs/FLUX.1-schnell` (Inference API) | Hugging Face |
 | LLM 1 – prompts para FLUX | `openai/gpt-oss-20b` | Groq |
 | LLM 2 – análisis de imágenes | `gemini-3.5-flash` | Gemini |
 | LLM 3 – diagnóstico | `gemini-3.6-flash` (con rol y prompt propios) | Gemini |
 
-- **Entorno:** Google Colab con GPU T4.
-- **FLUX en la T4:** se usa el código del notebook de clase `11-05`. FLUX.1 es pesado para 15 GB de memoria de video, así que hay que usar las mismas optimizaciones de ese notebook (por ejemplo, *offload* a CPU) y pocos pasos de inferencia.
+- **Entorno:** Google Colab (no hace falta GPU: FLUX y los LLMs corren por API).
+- **FLUX por API:** la carga local en la T4 agotó la RAM de Colab, así que FLUX.1-schnell se ejecuta con la Inference API de Hugging Face (`HF_TOKEN`). Las cuentas gratis tienen créditos mensuales limitados: generar solo las imágenes necesarias.
 
 ### API keys (una por proveedor para todo el grupo)
 
@@ -147,7 +146,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 
 ### Bloque 1 – Generación de imágenes
 - Plantilla de prompt que el LLM de Groq llena con los parámetros del usuario (estilo fijo, restricciones y los 5 enfoques).
-- Implementar `generar_imagen_flux()`: Groq → prompt → FLUX.1 local (código del notebook `11-05`) → imagen en `imagenes/`, con semilla fija.
+- Implementar `generar_imagen_flux()`: Groq → prompt → FLUX.1-schnell por la Inference API → imagen en `imagenes/`, con semilla fija.
 - **Entrega:** tool funcionando, con prompts e imágenes guardados.
 - **Estado:** implementada en `contrato_tools.py`. El Bloque 3 debe llamar `cargar_pipeline_flux()` una vez antes de crear el agente. Prueba en `practica-3.ipynb`.
 
@@ -191,7 +190,6 @@ Gracias a los `MOCK`, **los 4 bloques trabajan en paralelo**. Solo hay dos punto
 ## 7. Decisiones pendientes
 
 - [x] Tercer LLM: el diagnóstico usa Gemini 3.6 Flash, distinto de Groq (LLM 1) y de Gemini 3.5 Flash (LLM 2).
-- [ ] Subir al repo el notebook `11-05` de FLUX.
 - [ ] Confirmar criterios y pesos del índice.
 - [ ] Asignar un integrante a cada bloque (el bloque 3, a quien tenga más experiencia con LangChain).
 
