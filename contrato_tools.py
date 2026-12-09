@@ -150,6 +150,13 @@ FLUX_ALTO = 512
 SEMILLA_BASE = 42         # aula_01 -> 42, aula_02 -> 43, ... (reproducible)
 MAX_PALABRAS_PROMPT = 70
 
+# Cómo se ejecuta FLUX.1-schnell:
+# - "api":   Inference API de Hugging Face (InferenceClient). No usa la RAM ni
+#            la GPU de Colab. Es el modo por defecto, porque en Colab gratis
+#            la carga local agota los ~12 GB de RAM y reinicia la sesión.
+# - "local": diffusers en la GPU T4 (requiere más RAM de la que da Colab gratis).
+MODO_FLUX = "api"
+
 # Objetos pesados: se crean UNA sola vez con cargar_pipeline_flux() y
 # obtener_cliente_groq(), fuera de la tool (si FLUX se cargara en cada
 # llamada, la T4 se quedaría sin memoria).
@@ -205,7 +212,11 @@ DETALLE_ENFOQUES = {
 
 
 def cargar_pipeline_flux():
-    """Carga FLUX.1-schnell en la GPU UNA sola vez y lo deja en PIPE_FLUX.
+    """Prepara FLUX.1-schnell UNA sola vez y lo deja en PIPE_FLUX.
+
+    Con MODO_FLUX = "api" crea el cliente de la Inference API de Hugging Face
+    (usa el HF_TOKEN de los Secrets). Con MODO_FLUX = "local" carga el
+    pipeline en la GPU como se describe abajo.
 
     Ejecutar en una celda ANTES de crear el agente. Optimizaciones para la
     T4 de Colab (15 GB de VRAM, ~12 GB de RAM):
@@ -218,6 +229,14 @@ def cargar_pipeline_flux():
     """
     global PIPE_FLUX
     if PIPE_FLUX is not None:
+        return PIPE_FLUX
+    if MODO_FLUX == "api":
+        import os
+        from huggingface_hub import InferenceClient
+        if not os.environ.get("HF_TOKEN"):
+            from google.colab import userdata
+            os.environ["HF_TOKEN"] = userdata.get("HF_TOKEN")
+        PIPE_FLUX = InferenceClient(provider="auto", api_key=os.environ["HF_TOKEN"])
         return PIPE_FLUX
     import torch
     from diffusers import FluxPipeline, PipelineQuantizationConfig
@@ -300,9 +319,21 @@ def generar_con_flux(prompt: str, semilla: int, ruta: str) -> None:
     """Genera la imagen con el pipeline ya cargado y la guarda en `ruta`.
     Usa una semilla fija para que el resultado sea reproducible."""
     import os
-    import torch
     if PIPE_FLUX is None:
         raise RuntimeError("FLUX no está cargado: ejecutar cargar_pipeline_flux() antes")
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    if MODO_FLUX == "api":
+        imagen = PIPE_FLUX.text_to_image(
+            prompt,
+            model=MODELO_FLUX,
+            num_inference_steps=FLUX_PASOS,
+            width=FLUX_ANCHO,
+            height=FLUX_ALTO,
+            seed=semilla,
+        )
+        imagen.save(ruta)
+        return
+    import torch
     generador = torch.Generator("cpu").manual_seed(semilla)
     imagen = PIPE_FLUX(
         prompt=prompt,
