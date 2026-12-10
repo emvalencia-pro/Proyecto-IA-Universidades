@@ -173,6 +173,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - Informe PDF: dominio, justificación, diseño (diagrama del agente), decisiones, caso de estudio con logs y enlace al video.
 - Guion del pitch (máx. 5 min, **participan los 4 integrantes**) y subida a YouTube.
 - Armar el ZIP final.
+- **Tools solo por el agente:** el enunciado no acepta tools ejecutadas "mediante llamadas directas fuera del flujo agéntico". En el notebook, las secciones 6 a 13 son **pruebas unitarias** marcadas como tales y desactivadas por defecto (`EJECUTAR_PRUEBAS = False`). La traza final (`logs/traza.json`) solo tiene llamadas del agente, porque la sección 14 reinicia el registro. **En el video, el demo es solo el del agente (secciones 14 a 19)**, y en el informe los logs que se muestran son los de esa corrida.
 
 ### Estado actual (9 dic)
 
