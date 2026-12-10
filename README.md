@@ -165,6 +165,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - **Memoria:** guardar la conversación en un `ChatMessageHistory` (notebook 12-03) y pasarle ese historial al agente en cada turno.
 - **Trazabilidad:** `REGISTRO["traza"]` más los mensajes del agente obtenidos con `agent.stream(...)`, guardados en `logs/traza.json`.
 - Tools extra `calcular_indice_bienestar()` (ya implementada) y `generar_reporte()`.
+- **Estado:** implementado en las secciones 14 a 19 de `practica-3.ipynb`. `generar_reporte` escribe `reportes/reporte_caso.md` y `logs/traza.json`; `reiniciar_registro()` y `guardar_traza()` están en `tools_aulas.py`. Probado en seco con un modelo falso; falta la corrida real en Colab.
 - Todas las tools deben invocarse por *tool calling* dentro del agente, nunca con llamadas directas.
 - **Entrega:** notebook completo que ejecuta el caso de estudio de punta a punta.
 
@@ -179,7 +180,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 |---|---|---|
 | 1 – Generación | ✅ Probado en Colab | Descargar las 5 imágenes de la corrida final (`imagenes/`); preparar su parte del video |
 | 2 – Análisis y diagnóstico | ✅ Probado en Colab | Pasar al Bloque 4 la rúbrica, los prompts y la elección de modelos; preparar su parte del video |
-| 3 – Agente e integración | ⏳ En curso | Crear el agente con `TOOLS`, implementar `generar_reporte`, memoria y trazabilidad; corrida final |
+| 3 – Agente e integración | ⏳ Código listo, falta probar en Colab | Agente, memoria, trazabilidad y `generar_reporte` en las secciones 14 a 19 del notebook; falta la corrida final |
 | 4 – Documentación y video | ⏳ En curso | Informe PDF, video pitch, ZIP |
 
 **Dependencias que quedan:**
