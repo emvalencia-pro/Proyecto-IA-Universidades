@@ -21,6 +21,7 @@ Convenciones:
 """
 
 import json
+import threading
 from datetime import datetime
 from typing import List, Literal
 
@@ -106,7 +107,19 @@ REGISTRO = {
     "indices": None,          # salida de calcular_indice_bienestar
     "diagnostico": None,      # salida de resolver_problema
     "traza": [],              # lista de eventos
+    "mensajes_agente": [],    # mensajes de la conversación con el agente
 }
+
+
+def reiniciar_registro() -> None:
+    """Deja el REGISTRO vacío antes de una corrida nueva del agente, para que
+    la traza no se mezcle con pruebas anteriores. Se modifica el mismo
+    diccionario (no se crea otro) porque las tools lo usan directamente."""
+    REGISTRO.update({
+        "contexto_usuario": {}, "imagenes": {}, "analisis": {},
+        "indices": None, "diagnostico": None,
+        "traza": [], "mensajes_agente": [],
+    })
 
 
 def registrar_traza(tool_name: str, entrada: dict, salida: dict) -> None:
@@ -123,6 +136,38 @@ def _ok(tool_name: str, entrada: dict, salida: dict) -> str:
     """Registra la ejecución exitosa de una tool y retorna su salida en JSON."""
     registrar_traza(tool_name, entrada, salida)
     return json.dumps(salida, ensure_ascii=False)
+
+
+def mensaje_a_dict(mensaje) -> dict:
+    """Convierte un mensaje del agente (usuario, agente o tool) en un dict
+    para guardarlo en la traza: tipo, texto y, si aplica, las tools pedidas."""
+    datos = {"tipo": mensaje.type, "contenido": _texto_respuesta(mensaje)}
+    if getattr(mensaje, "tool_calls", None):
+        datos["tool_calls"] = [{"tool": tc["name"], "argumentos": tc["args"]}
+                               for tc in mensaje.tool_calls]
+    if mensaje.type == "tool":
+        datos["tool"] = mensaje.name
+    return datos
+
+
+def guardar_traza() -> str:
+    """Escribe en RUTA_TRAZA el caso, los modelos usados, la traza de las tools
+    y los mensajes del agente. Retorna la ruta del archivo."""
+    import os
+    os.makedirs(os.path.dirname(RUTA_TRAZA), exist_ok=True)
+    datos = {
+        "generado": datetime.now().isoformat(timespec="seconds"),
+        "modelos": {
+            "agente": LLM_AGENTE, "prompts": LLM_PROMPTS, "imagenes": MODELO_FLUX,
+            "vision": LLM_VISION, "diagnostico": LLM_DIAGNOSTICO,
+        },
+        "contexto_usuario": REGISTRO["contexto_usuario"],
+        "traza_tools": REGISTRO["traza"],
+        "mensajes_agente": REGISTRO["mensajes_agente"],
+    }
+    with open(RUTA_TRAZA, "w", encoding="utf-8") as f:
+        json.dump(datos, f, ensure_ascii=False, indent=2, default=str)
+    return RUTA_TRAZA
 
 
 # ---------------------------------------------------------------------------
@@ -145,6 +190,10 @@ ESPACIO_FLUX = "black-forest-labs/FLUX.1-schnell"
 
 # Clientes que se crean una sola vez, fuera de la tool.
 PIPE_FLUX = None
+# El agente puede pedir varias imágenes a la vez (llamadas en paralelo). Este candado
+# hace que FLUX genere una por una: en paralelo, cada petición reserva cuota de GPU
+# del Space al mismo tiempo y la cuota gratuita se agota.
+CANDADO_FLUX = threading.Lock()
 CLIENTE_GROQ = None
 
 # Plantilla del prompt que recibe el LLM 1 (Groq). Estrategia de prompt engineering:
@@ -390,7 +439,8 @@ def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
 
     # 2) FLUX.1-schnell genera y guarda la imagen
     try:
-        generar_con_flux(prompt, semilla, ruta)
+        with CANDADO_FLUX:   # una imagen a la vez
+            generar_con_flux(prompt, semilla, ruta)
     except Exception as e:
         try:  # en modo local, liberar la memoria de la GPU
             import torch
@@ -418,6 +468,7 @@ def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
 # ANÁLISIS Y DIAGNÓSTICO - utilidades de analizar_imagen y resolver_problema
 # ---------------------------------------------------------------------------
 MODELO_GEMINI_VISION = None   # se crea una sola vez con obtener_gemini_vision()
+CANDADO_GEMINI = threading.Lock()   # los análisis se hacen uno por uno
 
 # Temperatura recomendada para Gemini 3; la consistencia la dan la rúbrica,
 # el parser de Pydantic y el reintento.
@@ -706,7 +757,8 @@ def analizar_imagen(id_imagen: str) -> str:
     if id_imagen not in REGISTRO["imagenes"]:
         return json.dumps({"error": f"No existe la imagen {id_imagen}"})
     try:
-        analisis = analizar_con_gemini(id_imagen)
+        with CANDADO_GEMINI:   # un análisis a la vez, para no exceder el límite por minuto
+            analisis = analizar_con_gemini(id_imagen)
     except Exception as e:
         error = {"error": f"Fallo de Gemini al analizar {id_imagen}: {e}"}
         registrar_traza("analizar_imagen", entrada, error)
@@ -793,10 +845,71 @@ def resolver_problema(ids_imagenes: List[str]) -> str:
 # ---------------------------------------------------------------------------
 # TOOL 5 - generar_reporte (tool adicional 2)
 # ---------------------------------------------------------------------------
+def _celda(texto) -> str:
+    """Limpia un texto para ponerlo dentro de una tabla de Markdown."""
+    return str(texto).replace("|", "/").replace("\n", " ")
+
+
+def armar_reporte(titulo_caso: str) -> str:
+    """Arma el reporte del caso en Markdown con lo que hay en REGISTRO:
+    caso, modelos, resumen de índices, detalle de cada aula y diagnóstico.
+    Las imágenes se enlazan con rutas relativas (../imagenes/...)."""
+    indices = {r["id_imagen"]: r for r in (REGISTRO["indices"] or {}).get("resultados", [])}
+    diag = REGISTRO["diagnostico"]
+    L = [f"# {titulo_caso}", "",
+         f"Generado el {datetime.now():%Y-%m-%d %H:%M}.", "",
+         "## 1. Caso del usuario", "", _contexto_caso(), "",
+         "## 2. Modelos", "",
+         f"- Agente (orquestador): `{LLM_AGENTE}`",
+         f"- LLM 1, prompts para FLUX: `{LLM_PROMPTS}`",
+         f"- Generación de imágenes: `{MODELO_FLUX}`",
+         f"- LLM 2, análisis de imágenes: `{LLM_VISION}`",
+         f"- LLM 3, diagnóstico: `{LLM_DIAGNOSTICO}`", "",
+         "## 3. Resumen de las propuestas", "",
+         "| Aula | Enfoque | Índice de bienestar | Nivel |",
+         "|---|---|---|---|"]
+    for i, img in REGISTRO["imagenes"].items():
+        ind = indices.get(i, {})
+        L.append(f"| {i} | {_celda(img['enfoque'])} | {ind.get('indice', '-')} | {ind.get('nivel', '-')} |")
+
+    L += ["", "## 4. Detalle de cada aula", ""]
+    for i, img in REGISTRO["imagenes"].items():
+        L += [f"### {i}: {img['enfoque']}", "",
+              f"![{i}](../{img['ruta']})", "",
+              f"**Prompt** (semilla {img['semilla']}): {img['prompt']}", ""]
+        a = REGISTRO["analisis"].get(i)
+        if a is None:
+            L += ["_Esta aula no se analizó._", ""]
+            continue
+        L += ["| Criterio | Puntaje (1-5) | Observación |", "|---|---|---|"]
+        for c in CRITERIOS:
+            L.append(f"| {c} | {a['puntajes'][c]} | {_celda(a['observaciones'].get(c, ''))} |")
+        L += ["", "**Fortalezas:** " + "; ".join(a["fortalezas"]), "",
+              "**Problemas:** " + "; ".join(a["problemas"]), ""]
+
+    L += ["## 5. Diagnóstico", ""]
+    if diag is None:
+        L += ["_No se ejecutó resolver_problema._", ""]
+    else:
+        L += [diag["diagnostico_general"], "",
+              f"**Aula recomendada:** {diag['aula_recomendada']}", "",
+              f"**Ranking:** {' > '.join(diag['ranking'])}", "",
+              "| Prioridad | Costo | Aspecto | Acción |", "|---|---|---|---|"]
+        for r in diag["recomendaciones"]:
+            L.append(f"| {r['prioridad']} | {r['costo']} | {_celda(r['aspecto'])} | {_celda(r['accion'])} |")
+        L += ["", f"**Justificación:** {diag['justificacion']}", ""]
+
+    L += ["## 6. Trazabilidad", "",
+          f"Se registraron {len(REGISTRO['traza'])} llamadas a tools. "
+          f"La traza completa está en `{RUTA_TRAZA}`.", ""]
+    return "\n".join(L)
+
+
 @tool
 def generar_reporte(titulo_caso: str) -> str:
     """Genera el reporte del caso (Markdown) con imágenes, prompts, análisis,
     índices y diagnóstico, y guarda la traza completa en RUTA_TRAZA.
+    Llamar al final, después de resolver_problema.
 
     Salida JSON:
     {
@@ -805,14 +918,28 @@ def generar_reporte(titulo_caso: str) -> str:
       "num_imagenes": 5
     }
     """
+    import os
     entrada = {"titulo_caso": titulo_caso}
-    # TODO: escribir el reporte y la traza en disco (por ahora solo retorna las rutas)
+    if not REGISTRO["imagenes"]:
+        error = {"error": "No hay imágenes: ejecutar primero generar_imagen_flux"}
+        registrar_traza("generar_reporte", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
     salida = {
         "ruta_reporte": f"{CARPETA_REPORTES}/reporte_caso.md",
         "ruta_traza": RUTA_TRAZA,
         "num_imagenes": len(REGISTRO["imagenes"]),
     }
-    return _ok("generar_reporte", entrada, salida)
+    try:
+        os.makedirs(CARPETA_REPORTES, exist_ok=True)
+        with open(salida["ruta_reporte"], "w", encoding="utf-8") as f:
+            f.write(armar_reporte(titulo_caso))
+        registrar_traza("generar_reporte", entrada, salida)
+        guardar_traza()   # se guarda después de registrar, para incluir este evento
+    except Exception as e:
+        error = {"error": f"No se pudo escribir el reporte o la traza: {e}"}
+        registrar_traza("generar_reporte", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
+    return json.dumps(salida, ensure_ascii=False)
 
 
 # Lista de tools que se le entrega al agente

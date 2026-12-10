@@ -1,0 +1,8 @@
+# Claves de API: nunca se suben al repo
+.env
+
+# Archivos de macOS
+.DS_Store
+
+# Caché de Python
+__pycache__/
