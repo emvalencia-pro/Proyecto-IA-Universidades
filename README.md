@@ -150,14 +150,14 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - Plantilla de prompt que el LLM de Groq llena con los parámetros del usuario (estilo fijo, restricciones y los 5 enfoques).
 - Implementar `generar_imagen_flux()`: Groq → prompt → FLUX.1-schnell en el Space oficial → imagen en `imagenes/`, con semilla fija.
 - **Entrega:** tool funcionando, con prompts e imágenes guardados.
-- **Estado:** ✅ implementada en `tools_aulas.py` y **probada en Colab** (secciones 4 a 8 del notebook). El Bloque 3 debe llamar `cargar_pipeline_flux()` una vez antes de crear el agente.
+- **Estado:** ✅ implementada en `tools_aulas.py` y **probada en Colab**. El Bloque 3 debe llamar `cargar_pipeline_flux()` una vez antes de crear el agente.
 
 ### Bloque 2 – Análisis y diagnóstico
 - `analizar_imagen()`: Gemini 3.5 Flash con la imagen en el mensaje, rúbrica de 1 a 5 por criterio y parseo con `PydanticOutputParser(AnalisisImagen)`.
 - `resolver_problema()`: Gemini 3.6 Flash con rol de asesor y parseo con `PydanticOutputParser(Diagnostico)`.
 - `temperature` 1.0, la recomendada para Gemini 3.
 - **Entrega:** las 2 tools con salidas validadas.
-- **Estado:** ✅ implementadas en `tools_aulas.py` y **probadas en Colab** (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa la misma `GOOGLE_API_KEY` del análisis. El Bloque 3 debe guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]` antes de analizar. Prueba en `practica-3.ipynb` (secciones 9 a 13).
+- **Estado:** ✅ implementadas en `tools_aulas.py` y **probadas en Colab** (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa la misma `GOOGLE_API_KEY` del análisis. El Bloque 3 debe guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]` antes de analizar.
 
 ### Bloque 3 – Agente e integración
 - Agente único con `create_agent(model=ChatGoogleGenerativeAI(...), tools=TOOLS, system_prompt=...)`, como en el notebook 12-06.
@@ -165,7 +165,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - **Memoria:** guardar la conversación en un `ChatMessageHistory` (notebook 12-03) y pasarle ese historial al agente en cada turno.
 - **Trazabilidad:** `REGISTRO["traza"]` más los mensajes del agente obtenidos con `agent.stream(...)`, guardados en `logs/traza.json`.
 - Tools extra `calcular_indice_bienestar()` (ya implementada) y `generar_reporte()`.
-- **Estado:** implementado en las secciones 14 a 19 de `practica-3.ipynb`. `generar_reporte` escribe `reportes/reporte_caso.md` y `logs/traza.json`; `reiniciar_registro()` y `guardar_traza()` están en `tools_aulas.py`. Probado en seco con un modelo falso; falta la corrida real en Colab.
+- **Estado:** implementado en las secciones 6 a 11 de `practica-3.ipynb`. `generar_reporte` escribe `reportes/reporte_caso.md` y `logs/traza.json`; `reiniciar_registro()` y `guardar_traza()` están en `tools_aulas.py`. Probado en seco con un modelo falso; falta la corrida real en Colab.
 - Todas las tools deben invocarse por *tool calling* dentro del agente, nunca con llamadas directas.
 - **Entrega:** notebook completo que ejecuta el caso de estudio de punta a punta.
 
@@ -173,7 +173,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - Informe PDF: dominio, justificación, diseño (diagrama del agente), decisiones, caso de estudio con logs y enlace al video.
 - Guion del pitch (máx. 5 min, **participan los 4 integrantes**) y subida a YouTube.
 - Armar el ZIP final.
-- **Tools solo por el agente:** el enunciado no acepta tools ejecutadas "mediante llamadas directas fuera del flujo agéntico". En el notebook, las secciones 6 a 13 son **pruebas unitarias** marcadas como tales y desactivadas por defecto (`EJECUTAR_PRUEBAS = False`). La traza final (`logs/traza.json`) solo tiene llamadas del agente, porque la sección 14 reinicia el registro. **En el video, el demo es solo el del agente (secciones 14 a 19)**, y en el informe los logs que se muestran son los de esa corrida.
+- **Tools solo por el agente:** el enunciado no acepta tools ejecutadas por llamadas directas fuera del flujo agéntico. En el notebook las tools solo se llaman desde el agente (secciones 6 a 11). En el video, el demo es el del agente, y en el informe los logs son los de esa corrida.
 
 ### Estado actual (9 dic)
 
@@ -181,7 +181,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 |---|---|---|
 | 1 – Generación | ✅ Probado en Colab | Descargar las 5 imágenes de la corrida final (`imagenes/`); preparar su parte del video |
 | 2 – Análisis y diagnóstico | ✅ Probado en Colab | Pasar al Bloque 4 la rúbrica, los prompts y la elección de modelos; preparar su parte del video |
-| 3 – Agente e integración | ⏳ Código listo, falta probar en Colab | Agente, memoria, trazabilidad y `generar_reporte` en las secciones 14 a 19 del notebook; falta la corrida final |
+| 3 – Agente e integración | ⏳ Código listo, falta probar en Colab | Agente, memoria, trazabilidad y `generar_reporte` en las secciones 6 a 11 del notebook; falta la corrida final |
 | 4 – Documentación y video | ⏳ En curso | Informe PDF, video pitch, ZIP |
 
 **Dependencias que quedan:**
