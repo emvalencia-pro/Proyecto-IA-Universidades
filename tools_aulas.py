@@ -422,6 +422,13 @@ def generar_imagen_flux(variacion: int, nivel_educativo: str, clima: str,
     id_imagen = f"aula_{variacion:02d}"
     ruta = f"{CARPETA_IMAGENES}/{id_imagen}.png"
     semilla = SEMILLA_BASE + variacion - 1
+    # Los parámetros que el agente recogió del usuario quedan guardados para
+    # las tools de análisis y diagnóstico
+    REGISTRO["contexto_usuario"] = {
+        "nivel_educativo": nivel_educativo, "clima": clima,
+        "num_estudiantes": num_estudiantes, "presupuesto": presupuesto,
+        "necesidades_especiales": necesidades_especiales,
+    }
     if PIPE_FLUX is None:  # se revisa antes de llamar a Groq
         error = {"error": "FLUX no está cargado: ejecutar cargar_pipeline_flux() antes del agente"}
         registrar_traza("generar_imagen_flux", entrada, error)
@@ -755,7 +762,9 @@ def analizar_imagen(id_imagen: str) -> str:
     """
     entrada = {"id_imagen": id_imagen}
     if id_imagen not in REGISTRO["imagenes"]:
-        return json.dumps({"error": f"No existe la imagen {id_imagen}"})
+        error = {"error": f"No existe la imagen {id_imagen}"}
+        registrar_traza("analizar_imagen", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
     try:
         with CANDADO_GEMINI:   # un análisis a la vez, para no exceder el límite por minuto
             analisis = analizar_con_gemini(id_imagen)
@@ -785,11 +794,17 @@ def calcular_indice_bienestar(ids_imagenes: List[str]) -> str:
     nivel: bajo (<50), medio (50-74), alto (>=75)
     """
     entrada = {"ids_imagenes": ids_imagenes}
+    if not ids_imagenes:
+        error = {"error": "La lista de ids está vacía"}
+        registrar_traza("calcular_indice_bienestar", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
     resultados = []
     for i in ids_imagenes:
         a = REGISTRO["analisis"].get(i)
         if a is None:
-            return json.dumps({"error": f"Falta analizar {i}"})
+            error = {"error": f"Falta analizar {i}"}
+            registrar_traza("calcular_indice_bienestar", entrada, error)
+            return json.dumps(error, ensure_ascii=False)
         prom = sum(a["puntajes"][c] * w for c, w in CRITERIOS.items())  # 1..5
         indice = round((prom - 1) / 4 * 100, 1)
         nivel = "alto" if indice >= 75 else "medio" if indice >= 50 else "bajo"
@@ -827,10 +842,14 @@ def resolver_problema(ids_imagenes: List[str]) -> str:
     """
     entrada = {"ids_imagenes": ids_imagenes}
     if REGISTRO["indices"] is None:
-        return json.dumps({"error": "Primero ejecutar calcular_indice_bienestar"})
+        error = {"error": "Primero ejecutar calcular_indice_bienestar"}
+        registrar_traza("resolver_problema", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
     faltan = [i for i in ids_imagenes if i not in REGISTRO["analisis"]]
     if faltan:
-        return json.dumps({"error": f"Faltan análisis de: {faltan}"})
+        error = {"error": f"Faltan análisis de: {faltan}"}
+        registrar_traza("resolver_problema", entrada, error)
+        return json.dumps(error, ensure_ascii=False)
     try:
         diagnostico = diagnosticar_con_gemini(list(ids_imagenes))
     except Exception as e:

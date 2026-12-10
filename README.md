@@ -76,7 +76,7 @@ Instalación base:
 
 ## 4. Tools del sistema
 
-El archivo [`tools_aulas.py`](tools_aulas.py) define la firma, la salida y los esquemas Pydantic de cada tool. Las tools de los bloques 1 y 2 ya están implementadas y probadas en Colab; `generar_reporte` todavía no escribe los archivos (Bloque 3).
+El archivo [`tools_aulas.py`](tools_aulas.py) define la firma, la salida y los esquemas Pydantic de cada tool. Las 5 tools están implementadas.
 
 **Regla del grupo: nadie cambia las firmas ni la estructura de salida sin avisar a todos.**
 
@@ -157,7 +157,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 - `resolver_problema()`: Gemini 3.6 Flash con rol de asesor y parseo con `PydanticOutputParser(Diagnostico)`.
 - `temperature` 1.0, la recomendada para Gemini 3.
 - **Entrega:** las 2 tools con salidas validadas.
-- **Estado:** ✅ implementadas en `tools_aulas.py` y **probadas en Colab** (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa la misma `GOOGLE_API_KEY` del análisis. El Bloque 3 debe guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]` antes de analizar.
+- **Estado:** ✅ implementadas en `tools_aulas.py` y **probadas en Colab** (rúbrica en `RUBRICA`, prompts en `PLANTILLA_ANALISIS` y `PLANTILLA_DIAGNOSTICO`, reintento si el JSON no es válido o hay error 429). `resolver_problema` usa la misma `GOOGLE_API_KEY` del análisis. Los parámetros del usuario los guarda `generar_imagen_flux` en `REGISTRO["contexto_usuario"]` cuando el agente la llama, así llegan por *tool calling* y no desde el código.
 
 ### Bloque 3 – Agente e integración
 - Agente único con `create_agent(model=ChatGoogleGenerativeAI(...), tools=TOOLS, system_prompt=...)`, como en el notebook 12-06.
@@ -185,7 +185,7 @@ Nivel: bajo (< 50), medio (50-74), alto (≥ 75).
 | 4 – Documentación y video | ⏳ En curso | Informe PDF, video pitch, ZIP |
 
 **Dependencias que quedan:**
-1. El Bloque 3 integra las tools en el agente (importar `tools_aulas`, llamar `cargar_pipeline_flux()` y guardar los parámetros del usuario en `REGISTRO["contexto_usuario"]`).
+1. El Bloque 3 integra las tools en el agente (importar `tools_aulas` y llamar `cargar_pipeline_flux()`).
 2. El Bloque 4 necesita las 5 imágenes, la traza y el reporte de la corrida final del agente.
 
 ### Cronograma
